@@ -1,7 +1,7 @@
 //! Phone and touchscreen behaviour for Bellatrix, where a finger is delivered as a mouse
 //! pointer and no native touch events necessarily reach egui.
 use egui::Ui;
-use std::{env, sync::OnceLock};
+use std::{env, sync::OnceLock, time::Duration};
 
 /// Whether this is a phone screen, where the pointer is a finger. The wrapper sets these
 /// environment variables just like Altair's.
@@ -45,4 +45,14 @@ pub fn touch_drag(ui: &Ui) -> bool {
 /// Base scale on a phone before the user's reading zoom preference is applied.
 pub fn base_zoom() -> f32 {
 	if phone_screen() { 0.85 } else { 1.0 }
+}
+
+/// Picks the phone-sized budget on a phone and the desktop one everywhere else.
+pub fn scaled(desktop: usize, phone: usize) -> usize {
+	if phone_screen() { phone } else { desktop }
+}
+
+/// Picks the phone-sized duration on a phone and the desktop one everywhere else.
+pub fn scaled_duration(desktop: Duration, phone: Duration) -> Duration {
+	if phone_screen() { phone } else { desktop }
 }

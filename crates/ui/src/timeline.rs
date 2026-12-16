@@ -3392,9 +3392,8 @@ impl TimelineView {
 			let mut stale_heights = Vec::new();
 			let mut row_keys = HashMap::with_capacity(self.row_keys.len());
 			let mut folds = HashMap::new();
-			let body_line = ui.fonts_mut(|fonts| {
-				fonts.row_height(&egui::TextStyle::Body.resolve(ui.style()))
-			});
+			let body_line =
+				ui.fonts_mut(|fonts| fonts.row_height(&egui::TextStyle::Body.resolve(ui.style())));
 			self.rows = rows
 				.into_iter()
 				.map(|row| {
@@ -11413,12 +11412,7 @@ mod tests {
 	fn touch_fixture(
 		rows: u64,
 		distinct_authors: bool,
-	) -> (
-		State,
-		egui::Context,
-		TimelineView,
-		crate::avatars::Avatars,
-	) {
+	) -> (State, egui::Context, TimelineView, crate::avatars::Avatars) {
 		let mut state = State {
 			selected: Some(Id(20)),
 			revision: 1,

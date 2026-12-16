@@ -1,4 +1,5 @@
-use super::{Animation, Avatars, GifFrames, REQUESTS, RETRY, paint_texture};
+use super::{Animation, Avatars, GifFrames, RETRY, paint_texture};
+use crate::phone::scaled;
 use egui::{Color32, ColorImage, TextureHandle};
 use std::{
 	collections::HashMap,
@@ -34,6 +35,16 @@ const DIM: f32 = 48.0;
 const SPOILER_BLUR_EDGE: usize = 24;
 // Keep recent scroll-back cheap without retaining a day's inline image textures.
 const IDLE_TEXTURES: Duration = Duration::from_secs(60);
+const PHONE_INLINE_STILL_BYTES: usize = 48 * 1024 * 1024;
+const PHONE_INLINE_STILLS: usize = 160;
+const PHONE_INLINE_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const PHONE_INLINE_ANIMATIONS: usize = 32;
+const PHONE_VIEWER_BYTES: usize = 96 * 1024 * 1024;
+const PHONE_IDLE_TEXTURES: Duration = Duration::from_secs(20);
+
+fn idle_textures() -> Duration {
+	crate::phone::scaled_duration(IDLE_TEXTURES, PHONE_IDLE_TEXTURES)
+}
 
 /// Downscales an image to a tiny bounded grid and runs two separable box-blur passes so
 /// GPU bilinear filtering presents a smooth, unrecognizable blurred spoiler preview.
@@ -387,9 +398,15 @@ enum Pool {
 impl Pool {
 	fn limits(self) -> (usize, usize) {
 		match self {
-			Self::Stills => (INLINE_STILL_BYTES, INLINE_STILLS),
-			Self::Frames => (INLINE_FRAME_BYTES, INLINE_ANIMATIONS),
-			Self::Viewer => (VIEWER_BYTES, usize::MAX),
+			Self::Stills => (
+				scaled(INLINE_STILL_BYTES, PHONE_INLINE_STILL_BYTES),
+				scaled(INLINE_STILLS, PHONE_INLINE_STILLS),
+			),
+			Self::Frames => (
+				scaled(INLINE_FRAME_BYTES, PHONE_INLINE_FRAME_BYTES),
+				scaled(INLINE_ANIMATIONS, PHONE_INLINE_ANIMATIONS),
+			),
+			Self::Viewer => (scaled(VIEWER_BYTES, PHONE_VIEWER_BYTES), usize::MAX),
 		}
 	}
 }
@@ -1024,12 +1041,12 @@ impl MediaLibrary {
 				if held.lane != Lane::Inline {
 					return true;
 				}
-				if now.saturating_duration_since(held.painted) >= IDLE_TEXTURES {
+				if now.saturating_duration_since(held.painted) >= idle_textures() {
 					freed = freed.saturating_add(held.bytes());
 					return false;
 				}
 				if let Pixels::Playing { still, animation } = &held.pixels
-					&& now.saturating_duration_since(animation.played) >= super::IDLE_FRAMES
+					&& now.saturating_duration_since(animation.played) >= super::idle_frames()
 				{
 					freed = freed.saturating_add(animation.bytes);
 					held.pixels = Pixels::Still(still.clone());
@@ -1084,9 +1101,9 @@ impl MediaLibrary {
 			.filter(|held| held.lane == Lane::Inline)
 			.map(|held| match &held.pixels {
 				Pixels::Playing { animation, .. } => {
-					(animation.played + super::IDLE_FRAMES).min(held.painted + IDLE_TEXTURES)
+					(animation.played + super::idle_frames()).min(held.painted + idle_textures())
 				}
-				Pixels::Still(_) => held.painted + IDLE_TEXTURES,
+				Pixels::Still(_) => held.painted + idle_textures(),
 			})
 			.chain(retries)
 			.min()
@@ -1978,7 +1995,7 @@ impl Avatars {
 		{
 			let key = rendition.key();
 			self.touch_viewport_pending(&key);
-			if should_request && self.requests.len() < REQUESTS {
+			if should_request && self.requests.len() < super::requests_limit() {
 				self.request_viewport_key(key);
 				self.media
 					.slot(&source)
@@ -2063,7 +2080,11 @@ impl Avatars {
 			if surface != Surface::Viewer {
 				self.touch_viewport_pending(&key);
 			}
-			if choice.request && !deferred && !demo && self.requests.len() < REQUESTS {
+			if choice.request
+				&& !deferred
+				&& !demo
+				&& self.requests.len() < super::requests_limit()
+			{
 				if surface == Surface::Viewer {
 					self.requests.push(key);
 				} else {
@@ -2100,7 +2121,7 @@ impl Avatars {
 			if !viewer {
 				self.touch_viewport_pending(&key);
 			}
-			if alt_choice.request && self.requests.len() < REQUESTS {
+			if alt_choice.request && self.requests.len() < super::requests_limit() {
 				if viewer {
 					self.requests.push(key);
 				} else {

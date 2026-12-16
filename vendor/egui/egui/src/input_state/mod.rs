@@ -886,17 +886,7 @@ impl InputState {
         // Bellatrix's phone wrapper turns a finger into a mouse pointer, so no Touch events
         // reach egui. Treat phone mode as a touch screen so ScrollArea drag-scrolling and
         // touch-friendly label/widget selection defaults apply.
-        static PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *PHONE.get_or_init(|| {
-            [
-                "SEREIN_PHONE_MODE",
-                "SEREIN_TOUCH_SCROLL",
-                "ALTAIR_PHONE_MODE",
-                "ALTAIR_TOUCH_SCROLL",
-            ]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-        }) || !self.touch_states.is_empty()
+        phone_mode() || !self.touch_states.is_empty()
     }
 
     /// Scans `events` for device IDs of touch devices we have not seen before,
@@ -1132,6 +1122,21 @@ pub struct PointerState {
     primary_is_ctrl_click: bool,
 }
 
+/// Whether Bellatrix's phone wrapper is driving this process.
+fn phone_mode() -> bool {
+    static PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PHONE.get_or_init(|| {
+        [
+            "SEREIN_PHONE_MODE",
+            "SEREIN_TOUCH_SCROLL",
+            "ALTAIR_PHONE_MODE",
+            "ALTAIR_TOUCH_SCROLL",
+        ]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    })
+}
+
 impl Default for PointerState {
     fn default() -> Self {
         Self {
@@ -1325,6 +1330,21 @@ impl PointerState {
         self.direction = self.pos_history.velocity().unwrap_or_default().normalized();
 
         self.started_decidedly_dragging = self.is_decidedly_dragging() && !was_decidedly_dragging;
+
+        // Bellatrix turns a finger into a mouse pointer and never sends `PointerGone`, so the
+        // released touch position would stay "hovered" forever, keeping hover animations and
+        // highlights playing at the last tapped spot. Drop it one frame after release, as a
+        // real touch screen does, while keeping the press/release frame's position for clicks.
+        if phone_mode()
+            && !self.any_down()
+            && !self
+                .pointer_events
+                .iter()
+                .any(|event| event.is_press() || event.is_release())
+        {
+            self.latest_pos = None;
+            self.interact_pos = None;
+        }
 
         self
     }

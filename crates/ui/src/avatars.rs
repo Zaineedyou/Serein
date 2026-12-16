@@ -2,6 +2,7 @@
 mod cosmetics;
 pub(crate) mod media;
 
+use crate::phone::{scaled, scaled_duration};
 use egui::emath::GuiRounding;
 use egui::{ColorImage, TextureHandle};
 use model::User;
@@ -17,6 +18,7 @@ pub type GifFrames = Vec<(Duration, std::sync::Arc<ColorImage>)>;
 const ANIMATIONS: usize = 128;
 const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
+const PHONE_ANIMATION_INTERVAL: Duration = Duration::from_millis(33);
 /// Decoded frames unplayed for this long are released; the still stays, and the frames are decoded
 /// again from the disk cache once the artwork would play. Off-screen GIFs and hover-only avatars
 /// otherwise held their full RGBA frame sets until a whole pool filled.
@@ -60,6 +62,66 @@ const RETRY: Duration = Duration::from_secs(5);
 const STALLED: Duration = Duration::from_secs(30);
 /// Most image loads tracked at once; [`Avatars::request`] refuses new keys beyond it.
 const ATTEMPTS: usize = 2048;
+const PHONE_ANIMATIONS: usize = 32;
+const PHONE_ANIMATION_BYTES: usize = 64 * 1024 * 1024;
+const PHONE_TEXTURES: usize = 256;
+const PHONE_TEXTURE_BYTES: usize = 32 * 1024 * 1024;
+const PHONE_EMOJI_TEXTURES: usize = 512;
+const PHONE_EMOJI_TEXTURE_BYTES: usize = 8 * 1024 * 1024;
+const PHONE_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+const PHONE_FIT_BYTES: usize = 8 * 1024 * 1024;
+const PHONE_FITS_PER_IMAGE: usize = 3;
+const PHONE_REQUESTS: usize = 64;
+const PHONE_ATTEMPTS: usize = 1024;
+const PHONE_RELEASED: usize = 1024;
+const PHONE_IDLE_FRAMES: Duration = Duration::from_secs(2);
+const PHONE_IDLE_TEXTURES: Duration = Duration::from_secs(20);
+
+fn animation_interval() -> Duration {
+	scaled_duration(ANIMATION_INTERVAL, PHONE_ANIMATION_INTERVAL)
+}
+fn animations_limit() -> usize {
+	scaled(ANIMATIONS, PHONE_ANIMATIONS)
+}
+fn animation_bytes_limit() -> usize {
+	scaled(ANIMATION_BYTES, PHONE_ANIMATION_BYTES)
+}
+fn textures_limit() -> usize {
+	scaled(TEXTURES, PHONE_TEXTURES)
+}
+fn texture_bytes_limit() -> usize {
+	scaled(TEXTURE_BYTES, PHONE_TEXTURE_BYTES)
+}
+fn emoji_textures_limit() -> usize {
+	scaled(EMOJI_TEXTURES, PHONE_EMOJI_TEXTURES)
+}
+fn emoji_texture_bytes_limit() -> usize {
+	scaled(EMOJI_TEXTURE_BYTES, PHONE_EMOJI_TEXTURE_BYTES)
+}
+fn source_bytes_limit() -> usize {
+	scaled(SOURCE_BYTES, PHONE_SOURCE_BYTES)
+}
+fn fit_bytes_limit() -> usize {
+	scaled(FIT_BYTES, PHONE_FIT_BYTES)
+}
+fn fits_per_image() -> usize {
+	scaled(FITS_PER_IMAGE, PHONE_FITS_PER_IMAGE)
+}
+pub(super) fn requests_limit() -> usize {
+	scaled(REQUESTS, PHONE_REQUESTS)
+}
+fn attempts_limit() -> usize {
+	scaled(ATTEMPTS, PHONE_ATTEMPTS)
+}
+fn released_limit() -> usize {
+	scaled(RELEASED, PHONE_RELEASED)
+}
+pub(crate) fn idle_frames() -> Duration {
+	scaled_duration(IDLE_FRAMES, PHONE_IDLE_FRAMES)
+}
+fn idle_textures() -> Duration {
+	scaled_duration(IDLE_TEXTURES, PHONE_IDLE_TEXTURES)
+}
 
 struct Fit {
 	edge: u32,
@@ -145,7 +207,8 @@ impl Animation {
 			}
 			elapsed -= *delay;
 		}
-		(target_index, frame_remaining.max(Duration::from_millis(1)))
+		let minimum_delay = scaled_duration(Duration::from_millis(1), PHONE_ANIMATION_INTERVAL);
+		(target_index, frame_remaining.max(minimum_delay))
 	}
 	/// Advances during a normal UI pass. When `paint_only` is enabled and the GPU texture
 	/// already exists from an earlier pass, returns the next frame delay instead of requesting
@@ -198,7 +261,7 @@ impl Animation {
 					self.created_pass = pass;
 				}
 				self.frame = target_index;
-				self.next_upload = now + ANIMATION_INTERVAL;
+				self.next_upload = now + animation_interval();
 			}
 		}
 
@@ -229,7 +292,7 @@ impl Animation {
 				return None;
 			}
 			self.frame = target_index;
-			self.next_upload = now + ANIMATION_INTERVAL;
+			self.next_upload = now + animation_interval();
 		}
 		Some(next_delay)
 	}
@@ -406,7 +469,7 @@ impl Avatars {
 		} else {
 			EMBED_EDGE as usize
 		};
-		if bytes > ANIMATION_BYTES
+		if bytes > animation_bytes_limit()
 			|| frames.iter().any(|(delay, image)| {
 				*delay < Duration::from_millis(20)
 					|| image.resolution()[0] > edge
@@ -414,8 +477,9 @@ impl Avatars {
 			}) {
 			return;
 		}
-		while self.animations.len() >= ANIMATIONS
-			|| self.animations.values().map(|a| a.bytes).sum::<usize>() + bytes > ANIMATION_BYTES
+		while self.animations.len() >= animations_limit()
+			|| self.animations.values().map(|a| a.bytes).sum::<usize>() + bytes
+				> animation_bytes_limit()
 		{
 			let Some(oldest) = self
 				.animations
@@ -444,7 +508,7 @@ impl Avatars {
 		);
 	}
 	fn release(&mut self, key: String) {
-		if self.released.len() >= RELEASED {
+		if self.released.len() >= released_limit() {
 			self.released.clear();
 		}
 		self.released.insert(key);
@@ -491,7 +555,7 @@ impl Avatars {
 		}
 	}
 	fn want_animation(&mut self, key: &str) {
-		if self.wanted.len() >= REQUESTS {
+		if self.wanted.len() >= requests_limit() {
 			self.wanted.clear();
 		}
 		self.wanted.insert(key.to_owned());
@@ -502,7 +566,7 @@ impl Avatars {
 		}
 	}
 	fn track_viewport_pending(&mut self, key: String) {
-		if self.viewport_pending.len() >= ATTEMPTS {
+		if self.viewport_pending.len() >= attempts_limit() {
 			self.viewport_pending.clear();
 		}
 		self.viewport_pending.insert(key, self.frame_id);
@@ -536,7 +600,7 @@ impl Avatars {
 			}
 		});
 		self.frame_id = self.frame_id.saturating_add(1);
-		if self.cancelled_requests.len() + stale.len() > ATTEMPTS {
+		if self.cancelled_requests.len() + stale.len() > attempts_limit() {
 			self.cancelled_requests.clear();
 		}
 		self.cancelled_requests.extend(stale);
@@ -574,7 +638,9 @@ impl Avatars {
 		let idle: Vec<String> = self
 			.animations
 			.iter()
-			.filter(|(_, animation)| now.saturating_duration_since(animation.played) >= IDLE_FRAMES)
+			.filter(|(_, animation)| {
+				now.saturating_duration_since(animation.played) >= idle_frames()
+			})
 			.map(|(key, _)| key.clone())
 			.collect();
 		for key in idle {
@@ -583,7 +649,7 @@ impl Avatars {
 			}
 			self.release(key);
 		}
-		if self.wanted.len() > REQUESTS {
+		if self.wanted.len() > requests_limit() {
 			self.wanted.clear();
 		}
 		for (textures, bytes) in [
@@ -591,7 +657,7 @@ impl Avatars {
 			(&mut self.emoji_textures, &mut self.emoji_bytes),
 		] {
 			textures.retain(|key, (used, texture)| {
-				if now.saturating_duration_since(*used) < IDLE_TEXTURES {
+				if now.saturating_duration_since(*used) < idle_textures() {
 					return true;
 				}
 				let tex_bytes = texture.byte_size();
@@ -716,13 +782,13 @@ impl Avatars {
 	pub(super) fn next_idle_release(&self) -> Option<Instant> {
 		self.animations
 			.values()
-			.map(|animation| animation.played + IDLE_FRAMES)
+			.map(|animation| animation.played + idle_frames())
 			.chain(self.media.next_release())
 			.chain(
 				self.textures
 					.values()
 					.chain(self.emoji_textures.values())
-					.map(|(used, _)| *used + IDLE_TEXTURES),
+					.map(|(used, _)| *used + idle_textures()),
 			)
 			.min()
 	}
@@ -746,8 +812,8 @@ impl Avatars {
 		self.attempts
 			.retain(|_, (at, failed)| !*failed || now.duration_since(*at) < RETRY);
 		if key.len() <= 2054
-			&& self.attempts.len() < ATTEMPTS
-			&& self.requests.len() < REQUESTS
+			&& self.attempts.len() < attempts_limit()
+			&& self.requests.len() < requests_limit()
 			&& self
 				.attempts
 				.get(&key)
@@ -770,7 +836,7 @@ impl Avatars {
 			Some((at, false)) => at.elapsed() < STALLED,
 			Some((_, true)) => false,
 			// `request` refuses new keys while every slot is taken, so this one would never load.
-			None => self.attempts.len() < ATTEMPTS,
+			None => self.attempts.len() < attempts_limit(),
 		}
 	}
 	/// Whether demo artwork is withheld, so `demo` images show their loading state too.
@@ -816,7 +882,7 @@ impl Avatars {
 			self.source_bytes = self.source_bytes.saturating_sub(old.pixels().len() * 4);
 		}
 		self.source_bytes += bytes;
-		while self.source_bytes > SOURCE_BYTES {
+		while self.source_bytes > source_bytes_limit() {
 			let Some(drop_key) = self
 				.sources
 				.keys()
@@ -879,7 +945,7 @@ impl Avatars {
 		image: ColorImage,
 	) -> TextureHandle {
 		let pass = ctx.cumulative_pass_nr();
-		if self.fit_bytes > FIT_BYTES {
+		if self.fit_bytes > fit_bytes_limit() {
 			self.fits.clear();
 			self.fit_bytes = 0;
 		}
@@ -917,13 +983,13 @@ impl Avatars {
 			};
 			self.fit_bytes = self.fit_bytes.saturating_sub(before) + after;
 			if frame.is_some() && recreated {
-				ctx.request_repaint_after(self.next_paint_only.unwrap_or(ANIMATION_INTERVAL));
+				ctx.request_repaint_after(self.next_paint_only.unwrap_or(animation_interval()));
 			}
 			return texture;
 		}
 		let dropped = {
 			let fits = self.fits.entry(key.to_owned()).or_default();
-			if fits.len() >= FITS_PER_IMAGE {
+			if fits.len() >= fits_per_image() {
 				Some(fits.remove(0).texture.byte_size())
 			} else {
 				None
@@ -942,7 +1008,7 @@ impl Avatars {
 			texture: texture.clone(),
 		});
 		if frame.is_some() {
-			ctx.request_repaint_after(self.next_paint_only.unwrap_or(ANIMATION_INTERVAL));
+			ctx.request_repaint_after(self.next_paint_only.unwrap_or(animation_interval()));
 		}
 		texture
 	}
@@ -998,7 +1064,7 @@ impl Avatars {
 			if let Some(attempt) = self.attempts.get_mut(&key) {
 				*attempt = (Instant::now(), true);
 			}
-			if self.failed.len() >= ATTEMPTS {
+			if self.failed.len() >= attempts_limit() {
 				self.failed.clear();
 			}
 			self.failed.insert(key.clone());
@@ -1016,11 +1082,16 @@ impl Avatars {
 			(
 				&mut self.emoji_textures,
 				&mut self.emoji_bytes,
-				EMOJI_TEXTURES,
-				EMOJI_TEXTURE_BYTES,
+				emoji_textures_limit(),
+				emoji_texture_bytes_limit(),
 			)
 		} else {
-			(&mut self.textures, &mut self.bytes, TEXTURES, TEXTURE_BYTES)
+			(
+				&mut self.textures,
+				&mut self.bytes,
+				textures_limit(),
+				texture_bytes_limit(),
+			)
 		};
 		if let Some((_, old)) = textures.remove(&key) {
 			*bytes -= old.byte_size();
@@ -2218,7 +2289,7 @@ impl Avatars {
 					&& entry.demo == demo
 			});
 			if !valid {
-				if self.avatar_keys.len() >= TEXTURES {
+				if self.avatar_keys.len() >= textures_limit() {
 					let oldest = *self
 						.avatar_keys
 						.iter()
