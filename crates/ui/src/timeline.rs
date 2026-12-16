@@ -530,7 +530,6 @@ pub(crate) fn compact_header(
 		),
 	));
 }
-const GROUPED_ROW_SAVINGS: f32 = 52.0;
 
 /// Space above a new message group: cozy by default, tighter when compact spacing is on.
 pub(crate) fn group_gap(compact_messages: bool) -> i8 {
@@ -3393,28 +3392,27 @@ impl TimelineView {
 			let mut stale_heights = Vec::new();
 			let mut row_keys = HashMap::with_capacity(self.row_keys.len());
 			let mut folds = HashMap::new();
+			let body_line = ui.fonts_mut(|fonts| {
+				fonts.row_height(&egui::TextStyle::Body.resolve(ui.style()))
+			});
 			self.rows = rows
 				.into_iter()
 				.map(|row| {
 					let m = row.message;
 					let key = row.key ^ u64::from(row.deleted);
 					row_keys.insert(m.id, key);
+					// Underestimate wrapped lines: rows are remeasured when they enter the
+					// viewport, and a measured row shrinking the scroll extent below the
+					// reader's offset makes the list jump back up near the bottom.
+					let per_line = ((width - 80.0) / 8.0).max(1.0);
 					let lines = m
 						.content
 						.lines()
-						.map(|line| {
-							(line.chars().count() as f32 / ((width - 80.0) / 8.0).max(1.0))
-								.ceil()
-								.max(1.0)
-						})
-						.sum::<f32>();
-					let compact_notice = compact_system_notice(m.kind);
-					let base = if compact_notice {
-						MESSAGE_LINE + 14.0
-					} else {
-						58.0
-					};
-					let mut estimate = (if m.embeds_suppressed {
+						.map(|line| (line.chars().count() as f32 / per_line).floor().max(1.0))
+						.sum::<f32>()
+						.min(128.0);
+					let text_height = body_line * lines;
+					let extra = (if m.embeds_suppressed {
 						0.0
 					} else {
 						crate::embeds::estimated_height(&m.embeds)
@@ -3422,12 +3420,19 @@ impl TimelineView {
 					}) + crate::attachments::estimated_height(
 						&m.attachments,
 						(width - 88.0).max(1.0),
-					) + base
-						+ 18.0 * lines.min(128.0);
-					if !compact_notice && (self.compact_messages || row.grouped) {
-						estimate = (estimate - GROUPED_ROW_SAVINGS).max(24.0);
-					}
-					estimate += reserved_chrome(ui, m, width);
+					) + reserved_chrome(ui, m, width);
+					let compact_notice = compact_system_notice(m.kind);
+					let mut estimate = if compact_notice {
+						// The notice sentence is shorter than a normal header plus body; keep
+						// this under its rendered height so measuring it never shrinks extent.
+						7.0 + MESSAGE_LINE.max(text_height) + extra
+					} else if self.compact_messages {
+						4.0 + text_height + extra
+					} else if row.grouped {
+						2.0 + MESSAGE_LINE.max(text_height + extra)
+					} else {
+						14.0 + 3.0 + MESSAGE_LINE + 4.0 + text_height + extra
+					};
 					if let Some(fold) = row.fold {
 						folds.insert(m.id, fold);
 						// A closed run is only its bar; an open one adds the bar above.
@@ -3724,8 +3729,9 @@ impl TimelineView {
 			offset = Some(live_edge_offset);
 			jumped_to = Some(live_edge_offset);
 		}
-		if self.following {
+		if self.following && !ui.input(|input| input.pointer.any_down()) {
 			// egui sticks after painting; use this frame's height while the call panel resizes.
+			// While a finger is dragging, let the drag own the offset instead of pinning it.
 			offset = Some(live_edge_offset);
 		}
 		let wheel = ui.input(|input| input.smooth_scroll_delta());
@@ -6475,7 +6481,11 @@ impl TimelineView {
 			self.reflow_frames = self.reflow_frames.saturating_add(1);
 			self.consecutive_reflows = self.consecutive_reflows.saturating_add(1);
 			self.revision = u64::MAX;
-			let user_scrolling = scroll_delta != 0.0 || session.holding();
+			let user_scrolling = scroll_delta != 0.0
+				|| session.holding()
+				|| ui.input(|input| {
+					input.pointer.any_down() || input.pointer.is_decidedly_dragging()
+				});
 			if was_following && !user_scrolling {
 				self.following = true;
 				self.jump = true;
@@ -11398,6 +11408,230 @@ mod tests {
 				modifiers: egui::Modifiers::NONE,
 			}],
 		);
+	}
+
+	fn touch_fixture(
+		rows: u64,
+		distinct_authors: bool,
+	) -> (
+		State,
+		egui::Context,
+		TimelineView,
+		crate::avatars::Avatars,
+	) {
+		let mut state = State {
+			selected: Some(Id(20)),
+			revision: 1,
+			demo: true,
+			..Default::default()
+		};
+		for id in 1..=rows {
+			let mut message = text_message(id);
+			if distinct_authors {
+				message.author.id = Id(1000 + id);
+				message.author.name = format!("Author {id}");
+			}
+			state.timeline.insert(message, false, false).unwrap();
+		}
+		let ctx = egui::Context::default();
+		crate::design::apply(&ctx);
+		(
+			state,
+			ctx,
+			TimelineView::default(),
+			crate::avatars::Avatars::default(),
+		)
+	}
+
+	fn touch_frame(
+		ctx: &egui::Context,
+		view: &mut TimelineView,
+		state: &mut State,
+		avatars: &mut crate::avatars::Avatars,
+		frame_number: &mut u32,
+		mut events: Vec<egui::Event>,
+	) {
+		*frame_number += 1;
+		// Keep the vendored touchscreen path active without relying on phone env vars.
+		events.push(egui::Event::Touch {
+			device_id: egui::TouchDeviceId(0),
+			id: egui::TouchId(0),
+			phase: egui::TouchPhase::Move,
+			pos: egui::pos2(180.0, 300.0),
+			force: None,
+		});
+		let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 600.0));
+		ctx.run_ui(
+			egui::RawInput {
+				focused: true,
+				time: Some(f64::from(*frame_number) / 60.0),
+				events,
+				screen_rect: Some(screen),
+				..Default::default()
+			},
+			|ui| {
+				view.show(
+					ui,
+					state,
+					&mut None,
+					&mut None,
+					(avatars, &mut crate::profiles::ProfileSession::default()),
+					None,
+				);
+			},
+		)
+		.drop_without_applying_deltas();
+	}
+
+	#[test]
+	fn touch_drag_toward_the_bottom_does_not_jump_back_up_when_rows_are_measured() {
+		for distinct in [false, true] {
+			let (mut state, ctx, mut view, mut avatars) = touch_fixture(120, distinct);
+			let mut frame_number = 0;
+			for _ in 0..6 {
+				touch_frame(
+					&ctx,
+					&mut view,
+					&mut state,
+					&mut avatars,
+					&mut frame_number,
+					vec![],
+				);
+			}
+			view.following = false;
+			view.anchor = Some((Id(40), 5.0));
+			view.revision = u64::MAX;
+			for _ in 0..6 {
+				touch_frame(
+					&ctx,
+					&mut view,
+					&mut state,
+					&mut avatars,
+					&mut frame_number,
+					vec![],
+				);
+			}
+			assert!(!view.following);
+			let press = egui::pos2(180.0, 560.0);
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![
+					egui::Event::PointerMoved(press),
+					egui::Event::PointerButton {
+						pos: press,
+						button: egui::PointerButton::Primary,
+						pressed: true,
+						modifiers: egui::Modifiers::NONE,
+					},
+				],
+			);
+			let mut previous = view.scroll_offset;
+			let mut position = press;
+			for step in 0..90 {
+				position.y -= 60.0;
+				touch_frame(
+					&ctx,
+					&mut view,
+					&mut state,
+					&mut avatars,
+					&mut frame_number,
+					vec![egui::Event::PointerMoved(position)],
+				);
+				assert!(
+					view.scroll_offset + 1.0 >= previous,
+					"distinct={distinct}: scroll jumped back up on drag frame {step}: {previous} -> {} (following={}, anchored at {:?})",
+					view.scroll_offset,
+					view.following,
+					view.anchor
+				);
+				previous = view.scroll_offset;
+			}
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![egui::Event::PointerButton {
+					pos: position,
+					button: egui::PointerButton::Primary,
+					pressed: false,
+					modifiers: egui::Modifiers::NONE,
+				}],
+			);
+		}
+	}
+
+	#[test]
+	fn touch_drag_away_from_the_live_edge_does_not_snap_back() {
+		let (mut state, ctx, mut view, mut avatars) = touch_fixture(120, true);
+		let mut frame_number = 0;
+		for _ in 0..10 {
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
+		}
+		assert!(view.following, "fixture must settle at the live edge");
+		let live_edge = view.scroll_offset;
+		let press = egui::pos2(180.0, 300.0);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerMoved(press),
+				egui::Event::PointerButton {
+					pos: press,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+			],
+		);
+		let mut position = press;
+		for _ in 0..90 {
+			position.y += 8.0;
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![egui::Event::PointerMoved(position)],
+			);
+		}
+		assert!(!view.following, "leaving the live edge kept following");
+		assert!(
+			view.scroll_offset < live_edge,
+			"scroll snapped back to the live edge: {live_edge} -> {} (anchored at {:?})",
+			view.scroll_offset,
+			view.anchor
+		);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![egui::Event::PointerButton {
+				pos: position,
+				button: egui::PointerButton::Primary,
+				pressed: false,
+				modifiers: egui::Modifiers::NONE,
+			}],
+		);
+		assert!(!view.following);
 	}
 
 	/// A viewport with more rows than one frame reports still reaches every row.
