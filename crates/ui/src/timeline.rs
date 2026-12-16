@@ -1956,9 +1956,7 @@ fn long_press_at(ui: &egui::Ui) -> Option<egui::Pos2> {
 		let pointer = &input.pointer;
 		// Bellatrix turns a finger into a mouse (no Touch events reach egui), so phone
 		// mode counts as touch here too.
-		if !pointer.primary_down()
-			|| !(input.any_touches() || crate::phone::phone_screen())
-		{
+		if !pointer.primary_down() || !(input.any_touches() || crate::phone::phone_screen()) {
 			return None;
 		}
 		let origin = pointer.press_origin()?;
@@ -3828,8 +3826,8 @@ impl TimelineView {
 					None
 				}
 			});
-			let keep = pressed
-				.is_some_and(|pos| self.toolbar.is_some_and(|(_, bar)| bar.contains(pos)));
+			let keep =
+				pressed.is_some_and(|pos| self.toolbar.is_some_and(|(_, bar)| bar.contains(pos)));
 			if pressed.is_some() && !keep {
 				self.pinned_msg = None;
 				self.toolbar = None;
@@ -4714,8 +4712,7 @@ impl TimelineView {
 													},
 												)
 												.on_hover_cursor(egui::CursorIcon::PointingHand);
-												if !phone_touch
-													&& (avatar_hot || author.hovered())
+												if !phone_touch && (avatar_hot || author.hovered())
 												{
 													let line = author.rect.bottom() - 1.0;
 													ui.painter().hline(
@@ -5582,9 +5579,8 @@ impl TimelineView {
 								{
 									self.swipe_reply = Some((id, origin, false));
 								}
-								if let Some((_, _, fired)) = self
-									.swipe_reply
-									.filter(|(message_id, press_origin, _)| {
+								if let Some((_, _, fired)) =
+									self.swipe_reply.filter(|(message_id, press_origin, _)| {
 										*message_id == id && *press_origin == origin
 									}) {
 									let delta = now - origin;
@@ -5610,8 +5606,7 @@ impl TimelineView {
 										);
 										if delta.x < -72.0 && !fired {
 											self.swipe_reply = Some((id, origin, true));
-											if state.can_send(message.channel)
-												&& !message.ephemeral
+											if state.can_send(message.channel) && !message.ephemeral
 											{
 												selected_reply = Some(id);
 											}
