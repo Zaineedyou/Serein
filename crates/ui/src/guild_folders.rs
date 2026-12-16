@@ -626,7 +626,11 @@ impl MessagingUi {
 								Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
 							let (rect, response) = ui.allocate_exact_size(
 								egui::Vec2::splat(RAIL_TILE),
-								Sense::click_and_drag(),
+								if crate::phone::touch_drag(ui) {
+									Sense::click()
+								} else {
+									Sense::click_and_drag()
+								},
 							);
 							let open = self.folder_ui.expanded.contains(&id);
 							let shown = openness.1;
@@ -864,7 +868,10 @@ impl MessagingUi {
 							self.server_menu.copy_id_item(ui, id);
 						}
 					});
-					if enabled && response.drag_started_by(egui::PointerButton::Primary) {
+					if enabled
+						&& !crate::phone::touch_drag(ui)
+						&& response.drag_started_by(egui::PointerButton::Primary)
+					{
 						response.dnd_set_drag_payload(item);
 					}
 				},

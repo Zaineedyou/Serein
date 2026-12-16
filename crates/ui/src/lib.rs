@@ -86,6 +86,7 @@ mod messaging_permissions;
 mod notification_settings;
 mod notifications;
 mod pending;
+pub mod phone;
 mod post_menu;
 mod preload;
 mod profiles;

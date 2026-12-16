@@ -77,6 +77,11 @@ fn backend_policy(
 	if let Some(backends) = environment {
 		return (backends, None);
 	}
+	if ui::phone::phone_screen() {
+		// Bellatrix's GPU is reachable through Vulkan; its OpenGL is the CPU rasterizer,
+		// so on a phone never fall back to GL/software.
+		return (wgpu::Backends::VULKAN & enabled, Some(wgpu::Backend::Vulkan));
+	}
 	// Preserve automatic startup policy; Vulkan on Windows requires an explicit opt-in.
 	let defaults = if cfg!(target_os = "windows") {
 		wgpu::Backends::DX12 | wgpu::Backends::GL

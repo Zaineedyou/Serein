@@ -883,7 +883,20 @@ impl InputState {
 
     /// True if we have ever received a touch event.
     pub fn has_touch_screen(&self) -> bool {
-        !self.touch_states.is_empty()
+        // Bellatrix's phone wrapper turns a finger into a mouse pointer, so no Touch events
+        // reach egui. Treat phone mode as a touch screen so ScrollArea drag-scrolling and
+        // touch-friendly label/widget selection defaults apply.
+        static PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *PHONE.get_or_init(|| {
+            [
+                "SEREIN_PHONE_MODE",
+                "SEREIN_TOUCH_SCROLL",
+                "ALTAIR_PHONE_MODE",
+                "ALTAIR_TOUCH_SCROLL",
+            ]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+        }) || !self.touch_states.is_empty()
     }
 
     /// Scans `events` for device IDs of touch devices we have not seen before,

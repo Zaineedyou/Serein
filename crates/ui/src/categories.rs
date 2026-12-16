@@ -411,11 +411,12 @@ fn category_header(
 	draggable: bool,
 ) -> egui::Response {
 	let colors = design::palette(ui);
+	let drag = draggable && !crate::phone::touch_drag(ui);
 	let (rect, response) = ui
 		.push_id(id, |ui| {
 			ui.allocate_exact_size(
 				egui::vec2(ui.available_width(), row_height),
-				if draggable {
+				if drag {
 					egui::Sense::click_and_drag()
 				} else {
 					egui::Sense::click()
@@ -981,7 +982,10 @@ impl MessagingUi {
 								(row_height, 12.0 * text_scale),
 								draggable,
 							);
-							if draggable && response.drag_started_by(egui::PointerButton::Primary) {
+							if draggable
+								&& !crate::phone::touch_drag(ui)
+								&& response.drag_started_by(egui::PointerButton::Primary)
+							{
 								response.dnd_set_drag_payload(ChannelDrag(category.id));
 							}
 							if draggable {
@@ -1033,6 +1037,7 @@ impl MessagingUi {
 									})
 									.inner;
 								if draggable
+									&& !crate::phone::touch_drag(ui)
 									&& response.drag_started_by(egui::PointerButton::Primary)
 								{
 									response.dnd_set_drag_payload(ChannelDrag(channel.id));
@@ -1152,12 +1157,13 @@ impl MessagingUi {
 								.then(|| crate::markdown::discord_url(channel, None))
 								.flatten()
 								.filter(|_| visible);
+							let touch_drag = crate::phone::touch_drag(ui);
 							let (rect, response) = ui
 								.push_id((channel.id, slot), |ui| {
 									ui.allocate_exact_size(
 										egui::vec2(ui.available_width(), row_height),
 										if enabled || channel.guild.is_some() {
-											if draggable || draggable_pin {
+											if (draggable || draggable_pin) && !touch_drag {
 												egui::Sense::click_and_drag()
 											} else {
 												egui::Sense::click()
@@ -1169,12 +1175,17 @@ impl MessagingUi {
 								})
 								.inner;
 							let row = rect.shrink2(egui::vec2(0.0, 1.0));
-							if draggable && response.drag_started_by(egui::PointerButton::Primary) {
+							if draggable
+								&& !touch_drag
+								&& response.drag_started_by(egui::PointerButton::Primary)
+							{
 								response.dnd_set_drag_payload(ChannelDrag(channel.id));
 							}
 							if draggable_pin {
 								pinned_rows.push((channel.id, rect));
-								if response.drag_started_by(egui::PointerButton::Primary) {
+								if !touch_drag
+									&& response.drag_started_by(egui::PointerButton::Primary)
+								{
 									response.dnd_set_drag_payload(PinnedDmDrag {
 										channel: channel.id,
 										generation: state.generation,

@@ -1994,8 +1994,12 @@ impl Avatars {
 		size: f32,
 		hover_name: bool,
 	) -> egui::Response {
-		let (rect, response) =
-			ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click_and_drag());
+		let sense = if crate::phone::touch_drag(ui) {
+			egui::Sense::click()
+		} else {
+			egui::Sense::click_and_drag()
+		};
+		let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), sense);
 		let highlight = selected || response.hovered() || response.has_focus();
 		let squircle = size * 0.29;
 		// Only the rail animates; settings previews and drag previews keep the static squircle.

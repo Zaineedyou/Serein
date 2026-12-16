@@ -478,7 +478,11 @@ impl RolesUi {
 						let name_width = width * 0.52;
 						let (rect, response) = ui.allocate_exact_size(
 							egui::vec2(name_width, ROLE_ROW),
-							egui::Sense::click_and_drag(),
+							if crate::phone::touch_drag(ui) {
+								egui::Sense::click()
+							} else {
+								egui::Sense::click_and_drag()
+							},
 						);
 						let name = crate::role_names::galley(
 							ui,
@@ -516,6 +520,7 @@ impl RolesUi {
 						if state.can_edit_guild_role(guild, role.id)
 							&& !state.server_admin.pending
 							&& self.search.is_empty()
+							&& !crate::phone::touch_drag(ui)
 						{
 							response.dnd_set_drag_payload(DragRole {
 								generation: state.generation,

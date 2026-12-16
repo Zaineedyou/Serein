@@ -129,7 +129,7 @@ pub(crate) fn label(
 		width,
 		&spans,
 	);
-	let sense = if selectable {
+	let sense = if selectable && !crate::phone::touch_drag(ui) {
 		sense.union(egui::Sense::click_and_drag())
 	} else {
 		sense

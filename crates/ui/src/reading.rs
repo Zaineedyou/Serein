@@ -21,7 +21,7 @@ impl MessagingUi {
 		self.reading_preferences = value;
 		self.avatars.set_animation(value.animate_gifs);
 		self.reading_sidebar_applied = None;
-		let zoom = f32::from(value.zoom_percent) / 100.0;
+		let zoom = crate::phone::base_zoom() * f32::from(value.zoom_percent) / 100.0;
 		if (ctx.zoom_factor() - zoom).abs() > 0.001 {
 			// egui applies zoom after this pass, not synchronously inside the settings menu.
 			self.reading_zoom_pending = true;
@@ -37,9 +37,12 @@ impl MessagingUi {
 		if std::mem::take(&mut self.reading_zoom_pending) {
 			return;
 		}
-		let percent = (ctx.zoom_factor() * 100.0).round().clamp(50.0, 150.0) as u16;
+		let base_zoom = crate::phone::base_zoom();
+		let percent = ((ctx.zoom_factor() / base_zoom) * 100.0)
+			.round()
+			.clamp(50.0, 150.0) as u16;
 		self.reading_preferences.zoom_percent = percent;
-		let zoom = f32::from(percent) / 100.0;
+		let zoom = base_zoom * f32::from(percent) / 100.0;
 		if (ctx.zoom_factor() - zoom).abs() > 0.001 {
 			ctx.set_zoom_factor(zoom);
 		}

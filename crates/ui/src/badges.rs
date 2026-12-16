@@ -409,16 +409,21 @@ fn customize_menu(
 							let Some(entry) = catalog.get(*id) else {
 								continue;
 							};
+							let touch_drag = crate::phone::touch_drag(ui);
 							let response = tile(
 								ui,
 								avatars,
 								entry,
 								TILE,
 								(*hidden, false),
-								Sense::click_and_drag(),
+								if touch_drag {
+									Sense::click()
+								} else {
+									Sense::click_and_drag()
+								},
 								demo,
 							);
-							if !hidden {
+							if !hidden && !touch_drag {
 								response.dnd_set_drag_payload(Dragged(*id));
 							}
 							if let Some(payload) = response.dnd_release_payload::<Dragged>()

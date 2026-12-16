@@ -165,6 +165,7 @@ impl Selection {
 		}
 		let text = source.text();
 		let hash = egui::epaint::util::hash(text);
+		let touch = crate::phone::touch_mode(ui);
 		let pointer = ui.input(|input| input.pointer.hover_pos());
 		let pressed = !egui::Popup::is_any_open(ui.ctx())
 			&& ui.input(|input| input.pointer.primary_pressed());
@@ -172,6 +173,7 @@ impl Selection {
 			!egui::Popup::is_any_open(ui.ctx()) && ui.input(|input| input.pointer.primary_down());
 		let shift = ui.input(|input| input.modifiers.shift);
 		if pressed
+			&& !touch
 			&& response.contains_pointer()
 			&& let Some(pos) = pointer
 		{
@@ -196,6 +198,7 @@ impl Selection {
 			}
 		}
 		if self.dragging
+			&& !touch
 			&& down
 			&& response.rect.contains(pointer.unwrap_or(Pos2::ZERO))
 			&& let Some(pos) = pointer
@@ -222,7 +225,8 @@ impl Selection {
 			self.focus = Some(new);
 		}
 		// Preserve native label word/line selection while endpoints stay logical.
-		if (is_mapped || self.mapped)
+		if !touch
+			&& (is_mapped || self.mapped)
 			&& (response.double_clicked() || response.triple_clicked())
 			&& let Some(pos) = pointer
 		{

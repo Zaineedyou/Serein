@@ -574,8 +574,14 @@ fn main() -> eframe::Result {
 	#[cfg(target_os = "linux")]
 	let icon =
 		include_bytes!("../../../packaging/linux/hicolor/256x256/apps/serein.png").as_slice();
+	let phone_mode = ui::phone::phone_screen();
 	let options = eframe::NativeOptions {
 		viewport: {
+			let min_size = if phone_mode {
+				[400.0, 240.0]
+			} else {
+				app_settings::MIN_WINDOW_SIZE.map(|size| size as f32)
+			};
 			let builder = egui::ViewportBuilder::default()
 				// The custom Linux title bar needs alpha for its rounded corners.
 				.with_transparent(transparency_available || custom_title_bar)
@@ -586,10 +592,11 @@ fn main() -> eframe::Result {
 				)
 				// Maximize before the first configure so the first frame is not painted small.
 				.with_maximized(
-					cfg!(target_os = "linux")
-						&& window_geometry.is_some_and(|geometry| geometry.maximized),
+					phone_mode
+						|| (cfg!(target_os = "linux")
+							&& window_geometry.is_some_and(|geometry| geometry.maximized)),
 				)
-				.with_min_inner_size(app_settings::MIN_WINDOW_SIZE.map(|size| size as f32))
+				.with_min_inner_size(min_size)
 				.with_active(!start_minimized)
 				.with_app_id("cz.viceverse.serein");
 			#[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -644,6 +651,9 @@ fn main() -> eframe::Result {
 				preferences,
 				store,
 			)?;
+			if phone_mode {
+				cc.egui_ctx.set_zoom_factor(ui::phone::base_zoom());
+			}
 			let wake = cc.egui_ctx.clone();
 			instance.listen(
 				desktop.window.clone(),
@@ -651,7 +661,7 @@ fn main() -> eframe::Result {
 				move || wake.request_repaint(),
 			);
 			desktop.instance = instance;
-			if let Some(geometry) = window_geometry {
+			if !phone_mode && let Some(geometry) = window_geometry {
 				app_settings::restore_window_geometry(&desktop.window, geometry);
 				desktop.maximize_after_show =
 					geometry.maximized && app_settings::maximize_after_show(&desktop.window);
@@ -3620,7 +3630,7 @@ impl Desktop {
 					None
 				}
 				Command::ActualSize => {
-					ctx.set_zoom_factor(1.0);
+					ctx.set_zoom_factor(ui::phone::base_zoom());
 					None
 				}
 				Command::Website => {

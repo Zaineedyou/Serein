@@ -350,7 +350,7 @@ impl Surface {
 						run.band.with(index)
 					};
 					index += 1;
-					let piece = ui.interact(piece, id, band_sense());
+					let piece = ui.interact(piece, id, band_sense(ui));
 					response = Some(match response.take() {
 						Some(prev) => prev.union(piece),
 						None => piece,
@@ -827,8 +827,13 @@ fn bound(ui: &egui::Ui, band: Id, rect: Rect, name: Name) {
 	});
 }
 
-pub(crate) fn band_sense() -> Sense {
-	Sense::CLICK | Sense::DRAG
+pub(crate) fn band_sense(ui: &egui::Ui) -> Sense {
+	if crate::phone::touch_mode(ui) {
+		// Touch drags scroll the timeline; a message band must not claim the drag.
+		Sense::CLICK
+	} else {
+		Sense::CLICK | Sense::DRAG
+	}
 }
 
 /// Paint a deferred widget galley, registering its selection unless a menu owns the pointer.

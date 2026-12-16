@@ -152,6 +152,10 @@ pub struct TimelineView {
 	suppressed_deleted_highlight: BTreeSet<Id>,
 	pub(super) remove_preserved: Option<Id>,
 	toolbar: Option<(Id, egui::Rect)>,
+	/// Message whose action toolbar a touch long press pinned.
+	pinned_msg: Option<Id>,
+	/// Swipe-to-reply gesture: message, press origin, and whether it already fired this press.
+	swipe_reply: Option<(Id, egui::Pos2, bool)>,
 	/// The message row the pointer was over last pass; its author's name style shows.
 	name_hover: Option<Id>,
 	copy_feedback: Option<(egui::Id, f64)>,
@@ -1871,7 +1875,7 @@ fn divider(
 			let text = ui.painter().layout_no_wrap(label.clone(), font, color);
 			let (rect, response) = ui.allocate_exact_size(
 				egui::vec2((ui.available_width() - 16.0).max(0.0), 20.0),
-				crate::select::band_sense(),
+				crate::select::band_sense(ui),
 			);
 			response.widget_info(|| {
 				egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &label)
@@ -1936,6 +1940,47 @@ fn quick_reaction(
 }
 fn action_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str) -> egui::Response {
 	crate::icons::button_immediate(ui, icon, 28.0, label)
+}
+
+/// Where a long touch press began on the current row, if one is being held. Uses the same time
+/// limit egui uses for clicks so the following release is not taken for a click elsewhere.
+fn long_press_at(ui: &egui::Ui) -> Option<egui::Pos2> {
+	let longest = ui
+		.ctx()
+		.options(|options| options.input_options.max_click_duration);
+	if !longest.is_finite() {
+		return None;
+	}
+	let mut wake_in = None;
+	let origin_at = ui.input(|input| {
+		let pointer = &input.pointer;
+		// Bellatrix turns a finger into a mouse (no Touch events reach egui), so phone
+		// mode counts as touch here too.
+		if !pointer.primary_down()
+			|| !(input.any_touches() || crate::phone::phone_screen())
+		{
+			return None;
+		}
+		let origin = pointer.press_origin()?;
+		let start = pointer.press_start_time()?;
+		let moved = pointer
+			.interact_pos()
+			.map_or(f32::INFINITY, |now| (now - origin).length());
+		if input.time - start < longest {
+			// Nothing else asks for a frame while the finger rests, so make sure one comes
+			// when the press becomes long enough.
+			if moved < 6.0 {
+				wake_in = Some((start + longest - input.time).max(0.0) + 0.01);
+			}
+			return None;
+		}
+		(moved < 6.0).then_some(origin)
+	});
+	if let Some(secs) = wake_in {
+		ui.ctx()
+			.request_repaint_after(std::time::Duration::from_secs_f64(secs));
+	}
+	origin_at
 }
 
 /// Whether Translate has text to send. The URL itself is built only when Translate is
@@ -3334,6 +3379,15 @@ impl TimelineView {
 			self.toolbar = self
 				.toolbar
 				.filter(|(id, _)| display_message(state, *id).is_some());
+			self.pinned_msg = self
+				.pinned_msg
+				.filter(|id| display_message(state, *id).is_some());
+			if self
+				.swipe_reply
+				.is_some_and(|(id, _, _)| display_message(state, id).is_none())
+			{
+				self.swipe_reply = None;
+			}
 			self.revealed.retain(|id, content| {
 				display_message(state, *id).is_some_and(|m| content.matches(m))
 			});
@@ -3763,6 +3817,24 @@ impl TimelineView {
 		let allow_hover = !session.holding()
 			&& !ui.input(|input| input.is_scrolling())
 			&& ui.ctx().dragged_id().is_none();
+		let phone_touch = crate::phone::touch_mode(ui);
+		// A pinned touch toolbar stays after the finger lifts and unpins when anything other
+		// than the bar itself is pressed, like Discord's phone app.
+		if phone_touch && self.pinned_msg.is_some() && !egui::Popup::is_any_open(ui.ctx()) {
+			let pressed = ui.input(|input| {
+				if input.pointer.any_pressed() {
+					input.pointer.interact_pos()
+				} else {
+					None
+				}
+			});
+			let keep = pressed
+				.is_some_and(|pos| self.toolbar.is_some_and(|(_, bar)| bar.contains(pos)));
+			if pressed.is_some() && !keep {
+				self.pinned_msg = None;
+				self.toolbar = None;
+			}
+		}
 		let output = scroll.show_viewport(ui, |ui, viewport| {
 			ui.spacing_mut().item_spacing.y = 0.0;
 			if welcome && let Some(channel) = state.selected.and_then(|id| state.channel(id)) {
@@ -4526,7 +4598,7 @@ impl TimelineView {
 									let avatar = avatars
 										.show(ui, &message.author, 40.0, state.demo)
 										.on_hover_cursor(egui::CursorIcon::PointingHand);
-									avatar_hot = avatar.hovered();
+									avatar_hot = !phone_touch && avatar.hovered();
 									thread_gutter = Some(avatar.rect);
 									crate::user_menu::show(
 										&avatar,
@@ -4642,7 +4714,9 @@ impl TimelineView {
 													},
 												)
 												.on_hover_cursor(egui::CursorIcon::PointingHand);
-												if avatar_hot || author.hovered() {
+												if !phone_touch
+													&& (avatar_hot || author.hovered())
+												{
 													let line = author.rect.bottom() - 1.0;
 													ui.painter().hline(
 														author.rect.x_range(),
@@ -5068,9 +5142,10 @@ impl TimelineView {
 													);
 													// The button sits outside the card's right edge,
 													// overlapping its top edge; keep it hovered there too.
-													let hovered = ui.rect_contains_pointer(
-														block.union(close_rect),
-													);
+													let hovered = !phone_touch
+														&& ui.rect_contains_pointer(
+															block.union(close_rect),
+														);
 													if hovered {
 														// The selection surface registers its row interact
 														// after this block; keep the straddling button out
@@ -5476,6 +5551,78 @@ impl TimelineView {
 							surface.finish(ui);
 						});
 					let rect = row.response.rect;
+					let mut pinned = self.pinned_msg == Some(id);
+					if phone_touch
+						&& !pinned
+						&& ui.rect_contains_pointer(rect)
+						&& long_press_at(ui).is_some()
+					{
+						self.pinned_msg = Some(id);
+						pinned = true;
+						ui.ctx().request_repaint();
+					}
+					// Swipe left on a message to reply to it, captured on the row the finger went
+					// down on. Fires once per press, only when clearly more sideways than vertical,
+					// so vertical touch scrolling keeps working.
+					if phone_touch && !deleted {
+						let press = ui.input(|input| {
+							let pointer = &input.pointer;
+							if pointer.primary_down() {
+								pointer.press_origin().zip(pointer.interact_pos())
+							} else {
+								None
+							}
+						});
+						match press {
+							Some((origin, now)) => {
+								if self
+									.swipe_reply
+									.is_none_or(|(_, press_origin, _)| press_origin != origin)
+									&& rect.contains(origin)
+								{
+									self.swipe_reply = Some((id, origin, false));
+								}
+								if let Some((_, _, fired)) = self
+									.swipe_reply
+									.filter(|(message_id, press_origin, _)| {
+										*message_id == id && *press_origin == origin
+									}) {
+									let delta = now - origin;
+									if delta.x < -10.0 && -delta.x > delta.y.abs() * 2.0 {
+										let alpha = (-delta.x / 72.0).clamp(0.0, 1.0);
+										let center = egui::pos2(
+											rect.right() - 26.0 + delta.x.max(-72.0) * 0.5,
+											rect.center().y,
+										);
+										ui.painter().circle_filled(
+											center,
+											16.0,
+											colors.accent.gamma_multiply(0.25 + 0.75 * alpha),
+										);
+										crate::icons::paint(
+											ui.painter(),
+											crate::icons::Icon::Reply,
+											egui::Rect::from_center_size(
+												center,
+												egui::Vec2::splat(18.0),
+											),
+											egui::Color32::WHITE.gamma_multiply(alpha),
+										);
+										if delta.x < -72.0 && !fired {
+											self.swipe_reply = Some((id, origin, true));
+											if state.can_send(message.channel)
+												&& !message.ephemeral
+											{
+												selected_reply = Some(id);
+											}
+											ui.ctx().request_repaint();
+										}
+									}
+								}
+							}
+							None => self.swipe_reply = None,
+						}
+					}
 					// A group start's toolbar rises into the gap above it but stops short of the
 					// previous message, as in Discord.
 					let toolbar_top = rect.top() - if compact { 10.0 } else { 12.0 };
@@ -5583,12 +5730,20 @@ impl TimelineView {
 							*active != id && ui.rect_contains_pointer(*toolbar)
 						})
 						.is_some();
-					let hovered = allow_hover
-						&& (ui.rect_contains_pointer(rect) || toolbar_hover)
-						&& !other_toolbar_hover
-						&& !egui::Popup::is_any_open(ui.ctx())
-						&& retained_toolbar.is_none_or(|(active, _)| active == id);
-					if hovered {
+					let hovered = if pinned {
+						true
+					} else if phone_touch {
+						// A finger is a pointer that never hovers: while it is down egui sets
+						// hover_pos, which would light up rows and toolbars while scrolling.
+						false
+					} else {
+						allow_hover
+							&& (ui.rect_contains_pointer(rect) || toolbar_hover)
+							&& !other_toolbar_hover
+							&& !egui::Popup::is_any_open(ui.ctx())
+							&& retained_toolbar.is_none_or(|(active, _)| active == id)
+					};
+					if hovered && !phone_touch {
 						self.name_hover = Some(id);
 					}
 					let pointer_menu = (ui.rect_contains_pointer(rect) || toolbar_hover)

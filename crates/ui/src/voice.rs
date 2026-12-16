@@ -559,12 +559,13 @@ impl MessagingUi {
 		let access = state.channel_access(channel.id);
 		let viewable = !access.hidden();
 		let focus_before_row = ui.memory(|memory| memory.focused());
+		let drag = draggable && !crate::phone::touch_drag(ui);
 		let (rect, response) = ui
 			.push_id(channel.id, |ui| {
 				ui.allocate_exact_size(
 					egui::vec2(ui.available_width(), 34.0),
 					if viewable {
-						if draggable {
+						if drag {
 							egui::Sense::click_and_drag()
 						} else {
 							egui::Sense::click()
@@ -858,15 +859,16 @@ impl MessagingUi {
 								VoiceChange::Move(None),
 							)
 					};
+				let drag = draggable && !crate::phone::touch_drag(ui);
 				let (rect, row) = ui.allocate_exact_size(
 					egui::vec2(ui.available_width(), 34.0),
-					if draggable {
+					if drag {
 						egui::Sense::click_and_drag()
 					} else {
 						egui::Sense::click()
 					},
 				);
-				if draggable && row.drag_started_by(egui::PointerButton::Primary) {
+				if drag && row.drag_started_by(egui::PointerButton::Primary) {
 					row.dnd_set_drag_payload(VoiceDrag(
 						entry.guild,
 						entry.channel,
