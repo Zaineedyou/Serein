@@ -11299,6 +11299,107 @@ mod tests {
 			"wheel movement must not bounce during reflow"
 		);
 	}
+	#[test]
+	fn touch_drag_to_the_live_edge_does_not_jump_back_up() {
+		let mut state = State {
+			selected: Some(Id(20)),
+			revision: 1,
+			demo: true,
+			..Default::default()
+		};
+		for id in 1..=500 {
+			state
+				.timeline
+				.insert(text_message(id), false, false)
+				.unwrap();
+		}
+		let ctx = egui::Context::default();
+		crate::design::apply(&ctx);
+		let mut view = TimelineView::default();
+		let mut avatars = crate::avatars::Avatars::default();
+		let mut profiles = crate::profiles::ProfileSession::default();
+		let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 600.0));
+		let mut frame_number = 0u32;
+		let mut frame = |view: &mut TimelineView, mut events: Vec<egui::Event>| {
+			frame_number += 1;
+			// Touch events may never reach Bellatrix's egui, but an inactive touch device keeps
+			// the vendored touchscreen path and touch-drag gating active like phone mode.
+			events.push(egui::Event::Touch {
+				device_id: egui::TouchDeviceId(0),
+				id: egui::TouchId(0),
+				phase: egui::TouchPhase::Move,
+				pos: egui::pos2(180.0, 300.0),
+				force: None,
+			});
+			ctx.run_ui(
+				egui::RawInput {
+					focused: true,
+					time: Some(f64::from(frame_number) / 60.0),
+					events,
+					screen_rect: Some(screen),
+					..Default::default()
+				},
+				|ui| {
+					view.show(
+						ui,
+						&mut state,
+						&mut None,
+						&mut None,
+						(&mut avatars, &mut profiles),
+						None,
+					);
+				},
+			)
+			.drop_without_applying_deltas();
+		};
+		for _ in 0..8 {
+			frame(&mut view, vec![]);
+		}
+		view.following = false;
+		view.anchor = Some((Id(480), 5.0));
+		view.revision = u64::MAX;
+		for _ in 0..8 {
+			frame(&mut view, vec![]);
+		}
+		assert!(!view.following);
+		let press = egui::pos2(180.0, 560.0);
+		frame(
+			&mut view,
+			vec![
+				egui::Event::PointerMoved(press),
+				egui::Event::PointerButton {
+					pos: press,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+			],
+		);
+		let mut previous = view.scroll_offset;
+		let mut position = press;
+		for step in 0..80 {
+			position.y -= 8.0;
+			frame(&mut view, vec![egui::Event::PointerMoved(position)]);
+			assert!(
+				view.scroll_offset + 1.0 >= previous,
+				"scroll jumped back up on drag frame {step}: {previous} -> {} (following={}, anchored at {:?})",
+				view.scroll_offset,
+				view.following,
+				view.anchor
+			);
+			previous = view.scroll_offset;
+		}
+		frame(
+			&mut view,
+			vec![egui::Event::PointerButton {
+				pos: position,
+				button: egui::PointerButton::Primary,
+				pressed: false,
+				modifiers: egui::Modifiers::NONE,
+			}],
+		);
+	}
+
 	/// A viewport with more rows than one frame reports still reaches every row.
 	#[test]
 	fn shown_rows_beyond_the_frame_limit_are_reported_on_later_frames() {
