@@ -136,7 +136,7 @@ impl Viewer {
 				let _ = ui
 					.interact(
 						rect,
-						ui.id().with(("process-viewer-tile", label_key)),
+						ui.scope_id().with(("process-viewer-tile", label_key)),
 						Sense::hover(),
 					)
 					.on_hover_text(tip);

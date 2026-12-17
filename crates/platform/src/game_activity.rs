@@ -287,7 +287,6 @@ mod native {
 		path: PathBuf,
 		device: u64,
 		inode: u64,
-		uid: u32,
 	}
 
 	impl Listener {
@@ -341,7 +340,6 @@ mod native {
 				path: path.into(),
 				device: metadata.dev(),
 				inode: metadata.ino(),
-				uid,
 			};
 			// The socket is not accepted before chmod, so access is restricted to its owner.
 			fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;

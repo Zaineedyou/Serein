@@ -321,7 +321,7 @@ impl Connection {
                 let (identity_send,identity)=watch::channel(None::<model::User>);
                 let api=Arc::new(api);
                 // Rich Presence listens like Altair from the start, before READY names the user.
-                let _activity_task=AbortTask(tokio::spawn({let (identity,wake,api)=(identity.clone(),wake.clone(),api.clone());async move {
+                let _activity_task=AbortTask(tokio::spawn({let (identity,wake,api,share_receive)=(identity.clone(),wake.clone(),api.clone(),share_receive.clone());async move {
                     crate::game_activity::run((share_receive,custom_receive,crate::game_activity::Registered{games:registered_receive,current:running_send}),activity_send,game_report,invite_send,wake,identity,api).await
                 }}));
 				// Only a saved login knows its account before READY.
