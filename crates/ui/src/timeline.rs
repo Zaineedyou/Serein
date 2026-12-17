@@ -3608,26 +3608,26 @@ impl TimelineView {
 			.iter()
 			.filter(|p| Some(p.channel) == state.selected)
 			.map(|p| {
-				let height = self
-					.pending_heights
-					.get(&p.nonce)
-					.copied()
-					.unwrap_or_else(|| {
-						80.0 + p
-							.content
-							.lines()
-							.map(|line| {
-								(line.chars().count() as f32 / ((width - 88.0) / 8.0).max(1.0))
-									.ceil()
-									.max(1.0)
-									* 20.0
-							})
-							.sum::<f32>()
-							+ if p.attachments.is_empty() { 0.0 } else { 320.0 }
-					});
-				self.pending_heights
-					.entry(p.nonce.clone())
-					.or_insert(height);
+				// Look up before inserting: entry() would clone the nonce String
+				// on every frame even when the height is already cached.
+				let height = match self.pending_heights.get(&p.nonce) {
+					Some(height) => *height,
+					None => {
+						let height = 80.0
+							+ p.content
+								.lines()
+								.map(|line| {
+									(line.chars().count() as f32 / ((width - 88.0) / 8.0).max(1.0))
+										.ceil()
+										.max(1.0)
+										* 20.0
+								})
+								.sum::<f32>()
+							+ if p.attachments.is_empty() { 0.0 } else { 320.0 };
+						self.pending_heights.insert(p.nonce.clone(), height);
+						height
+					}
+				};
 				(p, height)
 			})
 			.collect();
@@ -3717,10 +3717,9 @@ impl TimelineView {
 			.auto_shrink([false, false])
 			.animated(!self.instant_scrolling)
 			.stick_to_bottom(self.following);
+		// pending_height is the same sum live_edge_offset needs; do not recompute it.
 		let live_edge_offset =
-			(total + end_padding + pending_rows.iter().map(|(_, height)| height).sum::<f32>()
-				- ui.available_height())
-			.max(0.0);
+			(total + end_padding + pending_height - ui.available_height()).max(0.0);
 		let mut jumped_to = None;
 		if std::mem::take(&mut self.jump) && self.following {
 			self.reveal_scroll = None;
