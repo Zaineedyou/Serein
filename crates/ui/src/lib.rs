@@ -3255,11 +3255,12 @@ impl MessagingUi {
 								egui::Layout::right_to_left(egui::Align::Center),
 								|ui| {
 									ui.spacing_mut().item_spacing.x = 2.0;
-									let settings = icons::button(
+									let settings = icons::button_colored(
 										ui,
 										icons::Icon::Gear,
 										32.0,
 										&language.text("user-settings"),
+										colors.text,
 									);
 									if settings.clicked() {
 										self.settings.open = true;

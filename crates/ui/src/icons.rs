@@ -488,12 +488,24 @@ pub(crate) fn button_glyph_size(size: f32) -> f32 {
 
 /// Square icon button that highlights on hover and exposes `label` to accessibility.
 pub fn button(ui: &mut egui::Ui, icon: Icon, size: f32, label: &str) -> Response {
-	button_with_tooltip(ui, icon, size, label, false)
+	button_with_tooltip(ui, icon, size, label, false, None)
+}
+
+/// Square icon button with an explicit rest colour, for status and device controls that
+/// should read as on/off at a glance instead of receding into the muted grey tone.
+pub(crate) fn button_colored(
+	ui: &mut egui::Ui,
+	icon: Icon,
+	size: f32,
+	label: &str,
+	color: egui::Color32,
+) -> Response {
+	button_with_tooltip(ui, icon, size, label, false, Some(color))
 }
 
 /// Message toolbar labels appear as soon as the pointer reaches the action.
 pub(crate) fn button_immediate(ui: &mut egui::Ui, icon: Icon, size: f32, label: &str) -> Response {
-	button_with_tooltip(ui, icon, size, label, true)
+	button_with_tooltip(ui, icon, size, label, true, None)
 }
 
 pub(crate) fn immediate_tooltip(response: Response, label: &str) -> Response {
@@ -514,6 +526,7 @@ fn button_with_tooltip(
 	size: f32,
 	label: &str,
 	immediate: bool,
+	rest: Option<egui::Color32>,
 ) -> Response {
 	let label = crate::i18n::translate_if_key(label);
 	let colors = design::palette(ui);
@@ -534,7 +547,7 @@ fn button_with_tooltip(
 	} else if response.hovered() || response.has_focus() {
 		colors.text_strong
 	} else {
-		colors.muted
+		rest.unwrap_or(colors.muted)
 	};
 	paint(
 		ui.painter(),

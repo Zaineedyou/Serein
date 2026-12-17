@@ -230,14 +230,18 @@ pub(crate) fn voice_badge(ui: &mut egui::Ui, in_voice: bool, has_status: bool) {
 	ui.scope(|ui| {
 		ui.set_max_width(width);
 		ui.add(
-			egui::Label::new(RichText::new(&label).size(12.0).color(colors.muted))
-				.truncate()
-				.selectable(false),
+			egui::Label::new(
+				RichText::new(&label)
+					.size(12.0)
+					.color(colors.positive),
+			)
+			.truncate()
+			.selectable(false),
 		)
 		.on_hover_text(&label);
 	});
 	if has_status {
-		ui.label(RichText::new("·").size(12.0).color(colors.muted));
+		ui.label(RichText::new("·").size(12.0).color(colors.positive));
 	}
 }
 
@@ -1422,7 +1426,9 @@ pub(crate) fn presence_color(status: &str) -> Color32 {
 		"online" => Color32::from_rgb(35, 165, 89),
 		"idle" => Color32::from_rgb(240, 178, 50),
 		"dnd" => Color32::from_rgb(242, 63, 67),
-		_ => Color32::from_rgb(128, 132, 142),
+		// A clearly visible violet instead of neutral grey, so an offline/invisible
+		// indicator still reads as a deliberate state at a glance.
+		_ => Color32::from_rgb(166, 112, 255),
 	}
 }
 /// Dot radius, ring width and centre. Banner avatars use a ~19 px dot tucked onto the avatar's
@@ -1527,6 +1533,17 @@ impl Platform {
 			Self::Vr => "platform-vr",
 		}
 	}
+
+	/// A distinct readable colour per device class, so active devices stand out
+	/// beside a member's name instead of blending into the muted metadata tone.
+	fn color(self, colors: design::Palette) -> Color32 {
+		match self {
+			Self::Desktop => colors.link,
+			Self::Mobile => colors.positive,
+			Self::Web => colors.warning,
+			Self::Vr => Color32::from_rgb(167, 139, 250),
+		}
+	}
 }
 
 /// The platforms a user is active from under `status`, in display order. Only
@@ -1547,18 +1564,23 @@ pub(crate) fn platforms(
 	]
 }
 
-/// Small muted device icons with tooltips, for member lists, the DM list and
+/// Small coloured device icons with tooltips, for member lists, the DM list and
 /// message authors. No-op when the user has no active platform.
 pub(crate) fn platform_badges(
 	ui: &mut egui::Ui,
 	status: Option<&str>,
 	clients: model::ClientPlatforms,
 ) {
-	let color = design::palette(ui).muted;
+	let colors = design::palette(ui);
 	for platform in platforms(status, clients).into_iter().flatten() {
 		let (rect, response) =
 			ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-		icons::paint(ui.painter(), platform.icon(), rect, color);
+		icons::paint(
+			ui.painter(),
+			platform.icon(),
+			rect,
+			platform.color(colors),
+		);
 		response.on_hover_text(crate::i18n::translate(platform.label_key()));
 	}
 }

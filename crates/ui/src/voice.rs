@@ -919,7 +919,11 @@ impl MessagingUi {
 						status_icon(
 							ui,
 							crate::icons::Icon::HeadphonesSlash,
-							colors.muted,
+							if shown.server_deafened {
+								colors.warning
+							} else {
+								colors.danger
+							},
 							if shown.server_deafened {
 								"voice-voice-participant-deafened-by-server"
 							} else {
@@ -930,7 +934,11 @@ impl MessagingUi {
 						status_icon(
 							ui,
 							crate::icons::Icon::MicrophoneSlash,
-							colors.muted,
+							if shown.server_muted {
+								colors.warning
+							} else {
+								colors.danger
+							},
 							if shown.server_muted {
 								"voice-voice-participant-muted-by-server"
 							} else {
@@ -4928,7 +4936,8 @@ impl MessagingUi {
 					(false, false) => crate::icons::Icon::Microphone,
 				},
 				rect.shrink(size * 0.2),
-				if active { colors.danger } else { colors.muted },
+				// Green reads as live input/output; red reads as muted or deafened.
+				if active { colors.danger } else { colors.positive },
 			);
 			response.widget_info(|| {
 				egui::WidgetInfo::selected(egui::Role::Button, true, active, &label)
@@ -4972,11 +4981,11 @@ impl MessagingUi {
 				} else if active {
 					colors.danger
 				} else if ptm {
-					colors.muted
+					colors.warning
 				} else if response.hovered() || response.has_focus() {
-					colors.text_strong
+					colors.positive.gamma_multiply(1.2)
 				} else {
-					colors.muted
+					colors.positive
 				};
 				crate::icons::paint(ui.painter(), icon, rect.shrink(size * 0.2), color);
 				response.widget_info(|| {
@@ -6080,7 +6089,7 @@ impl MessagingUi {
 		commands: &mut Vec<Command>,
 		deafen: bool,
 	) {
-		let chevron = crate::icons::button(
+		let chevron = crate::icons::button_colored(
 			ui,
 			crate::icons::Icon::ChevronDown,
 			20.0,
@@ -6089,6 +6098,7 @@ impl MessagingUi {
 			} else {
 				"voice-mute-toggle-with-settings-input-settings"
 			}),
+			design::palette(ui).text,
 		);
 		self.voice_settings_popup(&chevron, state.demo, state.voice.active.is_some(), !deafen);
 		self.mute_toggle(ui, state, commands, deafen, 32.0);
