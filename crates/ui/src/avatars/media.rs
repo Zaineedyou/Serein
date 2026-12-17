@@ -2080,10 +2080,7 @@ impl Avatars {
 			if surface != Surface::Viewer {
 				self.touch_viewport_pending(&key);
 			}
-			if choice.request
-				&& !deferred
-				&& !demo
-				&& self.requests.len() < super::requests_limit()
+			if choice.request && !deferred && !demo && self.requests.len() < super::requests_limit()
 			{
 				if surface == Surface::Viewer {
 					self.requests.push(key);

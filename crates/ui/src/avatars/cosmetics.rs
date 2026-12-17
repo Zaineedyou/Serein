@@ -408,9 +408,13 @@ impl Avatars {
 			}
 		}
 		match next {
-			Some(at) if at <= timeline => ui.ctx().request_repaint_after(
-				crate::phone::scaled_duration(EFFECT_FRAME, Duration::from_millis(50)),
-			),
+			Some(at) if at <= timeline => {
+				ui.ctx()
+					.request_repaint_after(crate::phone::scaled_duration(
+						EFFECT_FRAME,
+						Duration::from_millis(50),
+					))
+			}
 			Some(at) => ui
 				.ctx()
 				.request_repaint_after(Duration::from_millis(at - timeline)),
