@@ -52,6 +52,7 @@ mod new_message;
 pub mod proxy_auth;
 mod rich_presence;
 mod start_screen;
+mod process_viewer;
 mod theme_editor;
 pub use start_screen::{DecodedStartScreen, StartScreenView};
 mod thread_create;
@@ -755,6 +756,8 @@ pub struct MessagingUi {
 	pub diagnostics_saved_path: Option<String>,
 	/// Set by the page's button; the host opens the folder and clears it.
 	pub open_log_folder_requested: bool,
+	/// Settings → Process Viewer asked to hand unused memory back to the system.
+	pub process_viewer_memory_trim_requested: bool,
 	/// Header pin button rect while the pins popout is open.
 	pins_anchor: Option<egui::Rect>,
 	editing: Option<(Id, Id, String)>,

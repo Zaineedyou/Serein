@@ -14,6 +14,7 @@ pub(super) struct Settings {
 	pub(super) notifications: crate::notification_settings::Navigation,
 	pub(super) messaging_permissions: crate::messaging_permissions::Navigation,
 	pub(super) games: crate::registered_games::Page,
+	pub(super) process_viewer: crate::process_viewer::Viewer,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -37,10 +38,12 @@ enum Page {
 	Updates,
 	Extensions,
 	Themes,
+	/// System resources Serein is using on this device; works without signing in.
+	ProcessViewer,
 }
 impl Page {
 	/// Every page in sidebar order; the narrow-window page picker lists them the same way.
-	const ALL: [Self; 16] = [
+	const ALL: [Self; 17] = [
 		Self::Account,
 		Self::Profile,
 		Self::MessagingPermissions,
@@ -57,6 +60,7 @@ impl Page {
 		Self::Updates,
 		Self::Themes,
 		Self::Extensions,
+		Self::ProcessViewer,
 	];
 	/// Sidebar sections: account-level choices first, then how this app looks and behaves,
 	/// then community add-ons.
@@ -83,6 +87,7 @@ impl Page {
 				Self::General,
 				Self::Network,
 				Self::Updates,
+				Self::ProcessViewer,
 			],
 		),
 		("section-customization", &[Self::Themes, Self::Extensions]),
@@ -92,7 +97,12 @@ impl Page {
 	fn signed_out(self) -> bool {
 		matches!(
 			self,
-			Self::Appearance | Self::LanguageTime | Self::General | Self::Network | Self::Updates
+			Self::Appearance
+				| Self::LanguageTime
+				| Self::General
+				| Self::Network
+				| Self::Updates
+				| Self::ProcessViewer
 		)
 	}
 	/// Whether the page is offered: every page when signed in, the few above when not.
@@ -117,6 +127,7 @@ impl Page {
 			Self::Updates => "page-updates",
 			Self::Extensions => "page-extensions",
 			Self::Themes => "page-themes",
+			Self::ProcessViewer => "page-process-viewer",
 		}
 	}
 	fn label(self, language: Language) -> String {
@@ -140,6 +151,7 @@ impl Page {
 			Self::Updates => "description-updates",
 			Self::Extensions => "description-extensions",
 			Self::Themes => "description-themes",
+			Self::ProcessViewer => "description-process-viewer",
 		}
 	}
 	fn description(self, language: Language) -> String {
@@ -185,6 +197,9 @@ impl Page {
 			}
 			Self::Extensions => "extensions plugins shop store catalog import community tools",
 			Self::Themes => "themes shop store catalog import community appearance colors",
+			Self::ProcessViewer => {
+				"process viewer memory ram cpu processor threads task manager performance unused free trim working set"
+			}
 		};
 		keywords.contains(query)
 			|| self.label(language).to_lowercase().contains(query)
@@ -573,6 +588,11 @@ impl MessagingUi {
 										self.general_settings(ui, state.demo, signed_out)
 									}
 									Page::Network => self.network_settings(ui),
+									Page::ProcessViewer => {
+										if self.settings.process_viewer.show(ui) {
+											self.process_viewer_memory_trim_requested = true;
+										}
+									}
 									Page::LanguageTime => self.language_time_settings(ui),
 									Page::Account => self.account_page(ui, state),
 									Page::Profile => self.settings.editor.show(

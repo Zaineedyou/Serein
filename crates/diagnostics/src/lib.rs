@@ -897,6 +897,229 @@ fn truncate(line: &mut String, cap: usize) {
 	line.truncate(end);
 }
 
+/// One process in the Process Viewer: Serein itself or a helper it started.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProcessInfo {
+	pub pid: u32,
+	pub parent: u32,
+	pub name: String,
+	pub threads: u32,
+	/// In RAM right now (working set) and its highest so far, in bytes.
+	pub working_set: u64,
+	pub peak_working_set: u64,
+	/// The part of that only this process uses, when the platform reports it.
+	pub private_working_set: Option<u64>,
+	/// Memory reserved for it, in RAM or not (commit).
+	pub committed: u64,
+	pub handles: u32,
+	/// Processor time used since it started, in seconds.
+	pub cpu_seconds: f64,
+}
+
+/// Serein's process and every process under it (such as the helpers behind the embedded login
+/// browser), Serein first. Empty where process details are unavailable.
+pub fn process_tree() -> Vec<ProcessInfo> {
+	#[cfg(target_os = "linux")]
+	{
+		linux_processes::process_tree()
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		Vec::new()
+	}
+}
+
+/// Serein's own working set in bytes, when the platform exposes it.
+pub fn working_set_bytes() -> u64 {
+	#[cfg(target_os = "linux")]
+	{
+		std::fs::read_to_string("/proc/self/status")
+			.ok()
+			.as_deref()
+			.map(linux_processes::parse_status)
+			.map_or(0, |status| status.rss)
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		0
+	}
+}
+
+#[cfg(target_os = "linux")]
+mod linux_processes {
+	use super::ProcessInfo;
+
+	/// The kernel's clock ticks per second for /proc processor times (USER_HZ, 100 on Linux).
+	const TICKS: f64 = 100.0;
+
+	#[derive(Debug, Default, PartialEq)]
+	pub struct Stat {
+		pub comm: String,
+		pub parent: u32,
+		pub threads: u32,
+		pub cpu_seconds: f64,
+	}
+
+	#[derive(Debug, Default, PartialEq)]
+	pub struct StatusMemory {
+		pub rss: u64,
+		pub peak: u64,
+		pub anonymous: Option<u64>,
+		pub data: u64,
+	}
+
+	/// Parses `/proc/<pid>/stat`. The command name sits in parentheses and may itself contain
+	/// both spaces and parentheses, so fields start after the last `)`.
+	pub fn parse_stat(stat: &str) -> Option<Stat> {
+		let open = stat.find('(')?;
+		let close = stat.rfind(')')?;
+		if close < open {
+			return None;
+		}
+		let comm = stat[open + 1..close].to_owned();
+		let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
+		// Fields after `)` start at field 3 (state), so ppid is index 1, utime 11,
+		// stime 12 and num_threads 17.
+		let field = |index: usize| {
+			fields
+				.get(index)
+				.and_then(|value| value.parse::<u64>().ok())
+				.unwrap_or(0)
+		};
+		Some(Stat {
+			comm,
+			parent: field(1).min(u64::from(u32::MAX)) as u32,
+			threads: field(17).min(u64::from(u32::MAX)) as u32,
+			cpu_seconds: (field(11) + field(12)) as f64 / TICKS,
+		})
+	}
+
+	pub fn parse_status(status: &str) -> StatusMemory {
+		let kb = |key: &str| {
+			status.lines().find_map(|line| {
+				line.strip_prefix(key)?
+					.trim()
+					.strip_suffix("kB")?
+					.trim()
+					.parse::<u64>()
+					.ok()
+					.map(|value| value.saturating_mul(1024))
+			})
+		};
+		StatusMemory {
+			rss: kb("VmRSS:").unwrap_or(0),
+			peak: kb("VmHWM:").unwrap_or(0),
+			anonymous: kb("RssAnon:"),
+			data: kb("VmData:").unwrap_or(0),
+		}
+	}
+
+	fn read(pid: u32) -> Option<ProcessInfo> {
+		let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+		let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+		let stat = parse_stat(&stat)?;
+		let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();
+		let memory = parse_status(&status);
+		let handles = std::fs::read_dir(dir.join("fd"))
+			.map(|entries| entries.flatten().count())
+			.unwrap_or(0)
+			.min(usize::from(u32::MAX)) as u32;
+		let name = std::fs::read_to_string(dir.join("comm"))
+			.map(|name| name.trim().to_owned())
+			.ok()
+			.filter(|name| !name.is_empty())
+			.unwrap_or(stat.comm);
+		Some(ProcessInfo {
+			pid,
+			parent: stat.parent,
+			name,
+			threads: stat.threads,
+			working_set: memory.rss,
+			peak_working_set: memory.peak,
+			private_working_set: memory.anonymous,
+			committed: memory.data,
+			handles,
+			cpu_seconds: stat.cpu_seconds,
+		})
+	}
+
+	pub fn process_tree() -> Vec<ProcessInfo> {
+		let me = std::process::id();
+		let Some(first) = read(me) else {
+			return Vec::new();
+		};
+		// First pass reads only `stat`, to learn every parent. That keeps the
+		// common case (Serein alone) from reading status and open files for
+		// unrelated processes on the phone every second.
+		let mut parents: Vec<(u32, u32)> = Vec::new();
+		if let Ok(entries) = std::fs::read_dir("/proc") {
+			for entry in entries.flatten() {
+				let Some(pid) = entry
+					.file_name()
+					.to_str()
+					.and_then(|name| name.parse::<u32>().ok())
+				else {
+					continue;
+				};
+				if pid == me {
+					continue;
+				}
+				let stat_path = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
+				if let Ok(stat) = std::fs::read_to_string(stat_path)
+					&& let Some(parsed) = parse_stat(&stat)
+				{
+					parents.push((pid, parsed.parent));
+				}
+			}
+		}
+		let mut tree = vec![first];
+		let mut index = 0;
+		while index < tree.len() && tree.len() < 256 {
+			let parent = tree[index].pid;
+			index += 1;
+			for (pid, ppid) in &parents {
+				if *ppid == parent && !tree.iter().any(|known| known.pid == *pid) {
+					if let Some(process) = read(*pid) {
+						tree.push(process);
+					}
+				}
+			}
+		}
+		tree
+	}
+
+	#[cfg(test)]
+	mod tests {
+		use super::*;
+
+		#[test]
+		fn stat_and_status_parse_names_with_parentheses_and_memory_units() {
+			let stat = "4242 (Web Kit) helper) S 17 1 1 0 -1 4194304 100 0 0 0 25 5 0 0 20 0 7 0 10 0 0 0";
+			let parsed = parse_stat(stat).unwrap();
+			assert_eq!(parsed.comm, "Web Kit) helper");
+			assert_eq!(parsed.parent, 17);
+			assert_eq!(parsed.threads, 7);
+			assert!((parsed.cpu_seconds - 0.30).abs() < 1e-9);
+			let memory = parse_status(
+				"Name:\tserein\nVmHWM:\t  204800 kB\nVmRSS:\t  102400 kB\nRssAnon:\t   40960 kB\nVmData:\t  300000 kB\n",
+			);
+			assert_eq!(memory.rss, 102_400 * 1024);
+			assert_eq!(memory.peak, 204_800 * 1024);
+			assert_eq!(memory.anonymous, Some(40_960 * 1024));
+			assert_eq!(memory.data, 300_000 * 1024);
+			assert!(parse_stat("garbage").is_none());
+		}
+
+		#[test]
+		fn current_process_tree_starts_with_this_process() {
+			let tree = process_tree();
+			assert_eq!(tree.first().unwrap().pid, std::process::id());
+			assert!(tree[0].name.len() <= 64);
+			assert!(working_set_bytes() > 0);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

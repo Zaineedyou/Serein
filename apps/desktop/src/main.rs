@@ -5476,7 +5476,11 @@ impl Desktop {
 		self.messaging.clear_avatars();
 	}
 	fn reclaim_artwork_memory(&mut self) {
-		// Return freed heap pages promptly after large idle artwork or animation evictions.
+		// Return freed heap pages promptly after large idle artwork or animation evictions,
+		// and when Settings → Process Viewer asks for it.
+		if std::mem::take(&mut self.messaging.process_viewer_memory_trim_requested) {
+			platform::memory::release_freed_memory();
+		}
 		if self.messaging.take_freed_memory_bytes() >= 4 * 1024 * 1024 {
 			platform::memory::release_freed_memory();
 		}
