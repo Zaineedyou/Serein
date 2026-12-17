@@ -719,8 +719,7 @@ impl CjkScan {
 			} else if needs_extra_fallback(ch)
 				&& !self.extras.iter().any(|(existing_family, existing_ch)| {
 					*existing_ch == ch && existing_family == family
-				})
-			{
+				}) {
 				self.extras.push((family.clone(), ch));
 			}
 		}
@@ -918,18 +917,12 @@ pub fn install(ctx: &Context) {
 				// thread and accept one pass of fallback glyphs.
 				let worker = ctx.clone();
 				let definitions = shared.clone();
-				let spawned =
-					std::thread::Builder::new()
-						.name("fallback-fonts".into())
-						.spawn(move || {
-							install_fallbacks(
-								&worker,
-								&definitions,
-								cjk_needed,
-								extras_needed,
-							);
-							worker.request_repaint();
-						});
+				let spawned = std::thread::Builder::new()
+					.name("fallback-fonts".into())
+					.spawn(move || {
+						install_fallbacks(&worker, &definitions, cjk_needed, extras_needed);
+						worker.request_repaint();
+					});
 				if spawned.is_err() {
 					install_fallbacks(ctx, &shared, cjk_needed, extras_needed);
 					ctx.request_repaint();
@@ -961,12 +954,7 @@ fn install_cjk(ctx: &Context, shared: &Mutex<Shared>) {
 	install_fallbacks(ctx, shared, true, false);
 }
 
-fn install_fallbacks(
-	ctx: &Context,
-	shared: &Mutex<Shared>,
-	cjk: bool,
-	extras: bool,
-) {
+fn install_fallbacks(ctx: &Context, shared: &Mutex<Shared>, cjk: bool, extras: bool) {
 	let mut shared = shared.lock().expect("font definitions");
 	if cjk {
 		let mut data = FontData::from_owned(cjk_bytes());
@@ -974,15 +962,11 @@ fn install_fallbacks(
 		add_fallback(&mut shared.definitions, "Noto Sans CJK", data);
 	}
 	if extras {
-		let mut symbols = FontData::from_owned(inflate(
-			FULL_SYMBOLS_ZSTD,
-			FULL_SYMBOLS_BYTES,
-			"symbols",
-		));
+		let mut symbols =
+			FontData::from_owned(inflate(FULL_SYMBOLS_ZSTD, FULL_SYMBOLS_BYTES, "symbols"));
 		symbols.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]);
 		add_fallback(&mut shared.definitions, "Noto Sans Symbols", symbols);
-		let mut emoji =
-			FontData::from_owned(inflate(EMOJI_ZSTD, EMOJI_BYTES, "emoji"));
+		let mut emoji = FontData::from_owned(inflate(EMOJI_ZSTD, EMOJI_BYTES, "emoji"));
 		emoji.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]);
 		add_fallback(&mut shared.definitions, "Noto Emoji", emoji);
 		add_fallback(
@@ -1033,8 +1017,7 @@ fn unknown_glyph(font_size_px: f32) -> egui::epaint::text::RasterizedGlyph {
 			let dot = (dot_radius + 0.5 - distance).clamp(0.0, 1.0);
 			let coverage = ring.max(dot);
 			if coverage > 0.0 {
-				image[(x, y)] =
-					egui::Color32::from_white_alpha((coverage * 255.0).round() as u8);
+				image[(x, y)] = egui::Color32::from_white_alpha((coverage * 255.0).round() as u8);
 			}
 		}
 	}
@@ -1983,7 +1966,9 @@ mod tests {
 						FontFamily::Name(crate::design::SEMIBOLD.into()),
 					] {
 						assert!(
-							definitions.families[&family].iter().any(|face| face == name),
+							definitions.families[&family]
+								.iter()
+								.any(|face| face == name),
 							"{name} missing from {family:?}"
 						);
 					}
@@ -2004,9 +1989,7 @@ mod tests {
 		assert!(!glyph.bitmap.is_color);
 		assert!(glyph.advance_px > 0.0);
 		let [width, height] = glyph.bitmap.image.resolution();
-		assert!(
-			(0..height).any(|y| (0..width).any(|x| glyph.bitmap.image[(x, y)].a() > 0))
-		);
+		assert!((0..height).any(|y| (0..width).any(|x| glyph.bitmap.image[(x, y)].a() > 0)));
 	}
 	#[test]
 	fn font_list_regrows_after_a_search_without_matches() {

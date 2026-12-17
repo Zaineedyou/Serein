@@ -230,13 +230,9 @@ pub(crate) fn voice_badge(ui: &mut egui::Ui, in_voice: bool, has_status: bool) {
 	ui.scope(|ui| {
 		ui.set_max_width(width);
 		ui.add(
-			egui::Label::new(
-				RichText::new(&label)
-					.size(12.0)
-					.color(colors.positive),
-			)
-			.truncate()
-			.selectable(false),
+			egui::Label::new(RichText::new(&label).size(12.0).color(colors.positive))
+				.truncate()
+				.selectable(false),
 		)
 		.on_hover_text(&label);
 	});
@@ -1575,12 +1571,7 @@ pub(crate) fn platform_badges(
 	for platform in platforms(status, clients).into_iter().flatten() {
 		let (rect, response) =
 			ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-		icons::paint(
-			ui.painter(),
-			platform.icon(),
-			rect,
-			platform.color(colors),
-		);
+		icons::paint(ui.painter(), platform.icon(), rect, platform.color(colors));
 		response.on_hover_text(crate::i18n::translate(platform.label_key()));
 	}
 }

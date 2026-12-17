@@ -4937,7 +4937,11 @@ impl MessagingUi {
 				},
 				rect.shrink(size * 0.2),
 				// Green reads as live input/output; red reads as muted or deafened.
-				if active { colors.danger } else { colors.positive },
+				if active {
+					colors.danger
+				} else {
+					colors.positive
+				},
 			);
 			response.widget_info(|| {
 				egui::WidgetInfo::selected(egui::Role::Button, true, active, &label)
