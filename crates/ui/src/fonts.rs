@@ -424,6 +424,18 @@ const MATH: &[u8] = include_bytes!("../../../assets/fonts/NotoSansMath-Regular.o
 /// Arabic and Math faces all lack that scalar, so without this fallback egui
 /// paints Inter's `.notdef` (a stack of horizontal bars) wherever it appears.
 const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSymbols2-Regular.ttf");
+
+/// Broad last-resort faces, decoded off-thread only when text needs a glyph none of the
+/// always-installed faces and system fonts provide. Together they cover the remaining
+/// monochrome emoji, symbols and scripts (including unknown/rare Unicode blocks) instead
+/// of letting Inter's `.notdef` or a synthetic tofu box show up in chat.
+const EMOJI_ZSTD: &[u8] = include_bytes!("../../../assets/fonts/NotoEmoji.ttf.zst");
+const EMOJI_BYTES: usize = 1_982_596;
+const FULL_SYMBOLS_ZSTD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSymbols.ttf.zst");
+const FULL_SYMBOLS_BYTES: usize = 372_684;
+const UNIFONT_ZSTD: &[u8] = include_bytes!("../../../assets/fonts/Unifont.otf.zst");
+const UNIFONT_BYTES: usize = 5_320_384;
+const MAX_FALLBACK_FONT_BYTES: usize = 32 * 1024 * 1024;
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
@@ -578,6 +590,34 @@ fn is_cjk(c: char) -> bool {
 	)
 }
 
+/// Characters outside the scripts and symbol ranges the always-installed faces cover.
+/// These trigger the lazy emoji/symbols/Unifont fallback when `has_glyph` misses them.
+fn needs_extra_fallback(c: char) -> bool {
+	let value = c as u32;
+	if value < 0x80 || is_cjk(c) || c.is_control() {
+		return false;
+	}
+	// Keycap sequences (1️⃣) are drawn from their base plus this enclosing mark.
+	if value == 0x20e3 {
+		return true;
+	}
+	// Always-installed Inter/Arabic/Math and the small Symbols 2 subset cover these,
+	// while punctuation/format controls and combining marks resolve through their base.
+	!matches!(
+		value,
+		0x0080..=0x052f
+			| 0x0590..=0x06ff
+			| 0x0750..=0x077f
+			| 0x08a0..=0x08ff
+			| 0x2000..=0x206f
+			| 0x20a0..=0x20cf
+			| 0x1d400..=0x1d7ff
+			| 0xfe00..=0xfe0f
+			| 0xfe70..=0xfeff
+			| 0xe0100..=0xe01ef
+	)
+}
+
 const MAX_PASS_CJK_CHARS: usize = 64;
 const HASH_INIT: u64 = 0xcbf2_9ce4_8422_2325;
 
@@ -615,6 +655,9 @@ struct CjkScan {
 	checked: Vec<Weak<egui::text::LayoutJob>>,
 	layers: Vec<egui::LayerId>,
 	chars: Vec<(FontFamily, char)>,
+	/// Non-CJK characters outside the always-installed faces, checked against the lazy
+	/// emoji/symbols/Unifont fallback.
+	extras: Vec<(FontFamily, char)>,
 	truncated: bool,
 	seen: usize,
 	resume_from: usize,
@@ -628,6 +671,7 @@ struct CjkScan {
 impl CjkScan {
 	fn begin_pass(&mut self) {
 		self.chars.clear();
+		self.extras.clear();
 		self.truncated = false;
 		self.seen = 0;
 		self.pass_hash = HASH_INIT;
@@ -665,11 +709,19 @@ impl CjkScan {
 		if text.is_ascii() {
 			return;
 		}
-		for ch in text.chars().filter(|c| is_cjk(*c)) {
-			if !self.chars.iter().any(|(existing_family, existing_ch)| {
-				*existing_ch == ch && existing_family == family
-			}) {
-				self.chars.push((family.clone(), ch));
+		for ch in text.chars() {
+			if is_cjk(ch) {
+				if !self.chars.iter().any(|(existing_family, existing_ch)| {
+					*existing_ch == ch && existing_family == family
+				}) {
+					self.chars.push((family.clone(), ch));
+				}
+			} else if needs_extra_fallback(ch)
+				&& !self.extras.iter().any(|(existing_family, existing_ch)| {
+					*existing_ch == ch && existing_family == family
+				})
+			{
+				self.extras.push((family.clone(), ch));
 			}
 		}
 	}
@@ -698,7 +750,7 @@ impl CjkScan {
 			}
 			Err(index) => index,
 		};
-		if self.chars.len() >= MAX_PASS_CJK_CHARS {
+		if self.chars.len() + self.extras.len() >= MAX_PASS_CJK_CHARS {
 			self.truncated = true;
 			self.resume_from = position;
 			self.prefix_hash = self.pass_hash;
@@ -740,7 +792,7 @@ impl CjkScan {
 		self.completed_frame = None;
 		self.begin_pass();
 		self.scan_job(job);
-		!self.chars.is_empty()
+		!self.chars.is_empty() || !self.extras.is_empty()
 	}
 
 	fn shape(&mut self, shape: &egui::Shape) {
@@ -769,22 +821,26 @@ pub fn install(ctx: &Context) {
 		on_accent: None,
 	}));
 	ctx.set_fonts(published(&shared.lock().expect("font definitions")));
+	ctx.add_glyph_rasterizer(unknown_glyph_rasterizer());
 	ctx.on_end_pass(
 		"On-accent text",
 		std::sync::Arc::new(|ui| crate::design::sync_on_accent(ui.ctx())),
 	);
 	ctx.data_mut(|data| data.insert_temp(egui::Id::unique(DEFINITIONS_KEY), shared.clone()));
-	let installed = std::sync::atomic::AtomicBool::new(false);
+	let cjk_installed = std::sync::atomic::AtomicBool::new(false);
+	let extras_installed = std::sync::atomic::AtomicBool::new(false);
 	let scan = Mutex::new(CjkScan::default());
 	ctx.on_end_pass(
-		"CJK fallback",
+		"Fallback fonts",
 		std::sync::Arc::new(move |ui| {
 			// Also true while the decode thread runs, so the scan stops after the first hit.
-			if installed.load(std::sync::atomic::Ordering::Relaxed) {
+			if cjk_installed.load(std::sync::atomic::Ordering::Relaxed)
+				&& extras_installed.load(std::sync::atomic::Ordering::Relaxed)
+			{
 				update_cjk(ui.ctx(), &shared, cjk_index(crate::i18n::current()));
 				return;
 			}
-			let mut scan = scan.lock().expect("CJK scan");
+			let mut scan = scan.lock().expect("font scan");
 			let ctx = ui.ctx();
 			let mut layers = std::mem::take(&mut scan.layers);
 			layers.clear();
@@ -834,30 +890,48 @@ pub fn install(ctx: &Context) {
 				}
 				outcome => outcome,
 			};
-			// Prefer mmap'd system CJK fonts discovered by egui_system_font_provider; only
-			// inflate the 19 MiB bundled archive when a required family lacks a glyph yet.
-			let needed = !scan.chars.is_empty()
+			// Prefer mmap'd system fonts discovered by egui_system_font_provider; only inflate
+			// bundled archives when a required family still lacks a glyph.
+			let cjk_needed = !cjk_installed.load(std::sync::atomic::Ordering::Relaxed)
+				&& !scan.chars.is_empty()
 				&& ctx.fonts_mut(|fonts| {
 					scan.chars.iter().any(|(family, ch)| {
 						!fonts.has_glyph(&egui::FontId::new(14.0, family.clone()), *ch)
 					})
 				});
-			if needed {
+			let extras_needed = !extras_installed.load(std::sync::atomic::Ordering::Relaxed)
+				&& !scan.extras.is_empty()
+				&& ctx.fonts_mut(|fonts| {
+					scan.extras.iter().any(|(family, ch)| {
+						!fonts.has_glyph(&egui::FontId::new(14.0, family.clone()), *ch)
+					})
+				});
+			if cjk_needed || extras_needed {
 				*scan = CjkScan::default();
-				installed.store(true, std::sync::atomic::Ordering::Relaxed);
-				// Inflating 19 MB and reparsing the font set takes tens of milliseconds; keep
-				// it off the UI thread and accept one pass of fallback glyphs.
+				if cjk_needed {
+					cjk_installed.store(true, std::sync::atomic::Ordering::Relaxed);
+				}
+				if extras_needed {
+					extras_installed.store(true, std::sync::atomic::Ordering::Relaxed);
+				}
+				// Inflating and reparsing megabytes takes milliseconds; keep it off the UI
+				// thread and accept one pass of fallback glyphs.
 				let worker = ctx.clone();
 				let definitions = shared.clone();
 				let spawned =
 					std::thread::Builder::new()
-						.name("cjk-font".into())
+						.name("fallback-fonts".into())
 						.spawn(move || {
-							install_cjk(&worker, &definitions);
+							install_fallbacks(
+								&worker,
+								&definitions,
+								cjk_needed,
+								extras_needed,
+							);
 							worker.request_repaint();
 						});
 				if spawned.is_err() {
-					install_cjk(ctx, &shared);
+					install_fallbacks(ctx, &shared, cjk_needed, extras_needed);
 					ctx.request_repaint();
 				}
 			} else {
@@ -867,6 +941,10 @@ pub fn install(ctx: &Context) {
 				scan.chars.clear();
 				if scan.chars.capacity() > 256 {
 					scan.chars.shrink_to(256);
+				}
+				scan.extras.clear();
+				if scan.extras.capacity() > 256 {
+					scan.extras.shrink_to(256);
 				}
 				if layers.capacity() > 64 {
 					layers.shrink_to(64);
@@ -878,12 +956,97 @@ pub fn install(ctx: &Context) {
 	crate::design::weights_installed(ctx);
 }
 
+#[cfg(test)]
 fn install_cjk(ctx: &Context, shared: &Mutex<Shared>) {
-	let mut data = FontData::from_owned(cjk());
+	install_fallbacks(ctx, shared, true, false);
+}
+
+fn install_fallbacks(
+	ctx: &Context,
+	shared: &Mutex<Shared>,
+	cjk: bool,
+	extras: bool,
+) {
 	let mut shared = shared.lock().expect("font definitions");
-	data.index = cjk_index(crate::i18n::current());
-	add_fallback(&mut shared.definitions, "Noto Sans CJK", data);
+	if cjk {
+		let mut data = FontData::from_owned(cjk_bytes());
+		data.index = cjk_index(crate::i18n::current());
+		add_fallback(&mut shared.definitions, "Noto Sans CJK", data);
+	}
+	if extras {
+		let mut symbols = FontData::from_owned(inflate(
+			FULL_SYMBOLS_ZSTD,
+			FULL_SYMBOLS_BYTES,
+			"symbols",
+		));
+		symbols.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]);
+		add_fallback(&mut shared.definitions, "Noto Sans Symbols", symbols);
+		let mut emoji =
+			FontData::from_owned(inflate(EMOJI_ZSTD, EMOJI_BYTES, "emoji"));
+		emoji.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]);
+		add_fallback(&mut shared.definitions, "Noto Emoji", emoji);
+		add_fallback(
+			&mut shared.definitions,
+			"Unifont",
+			FontData::from_owned(inflate(UNIFONT_ZSTD, UNIFONT_BYTES, "Unifont")),
+		);
+	}
 	ctx.set_fonts(published(&shared));
+}
+
+/// Draws a compact ring-and-dot mark for a grapheme no installed font, provider or bundled
+/// fallback can cover. It is tinted with the text colour like any other coverage glyph, so
+/// unsupported characters stay readable and visible instead of collapsing to a tofu box.
+fn unknown_glyph_rasterizer() -> egui::epaint::text::GlyphRasterizer {
+	egui::epaint::text::GlyphRasterizer::new(
+		"serein::unknown_glyph",
+		|request: &egui::epaint::text::GlyphRasterizerRequest<'_>| {
+			if request
+				.cluster
+				.chars()
+				.all(|c| c.is_control() || c.is_whitespace())
+			{
+				return None;
+			}
+			Some(unknown_glyph(request.font_size_px))
+		},
+	)
+}
+
+fn unknown_glyph(font_size_px: f32) -> egui::epaint::text::RasterizedGlyph {
+	use egui::epaint::text::{GlyphBitmap, RasterizedGlyph};
+	let size = font_size_px.max(6.0);
+	let width = (size * 0.72).round().max(2.0) as usize;
+	let height = (size * 0.78).round().max(2.0) as usize;
+	let center_x = width as f32 * 0.5;
+	let center_y = height as f32 * 0.5;
+	let radius = (size * 0.25).max(1.5);
+	let stroke = (size * 0.085).max(1.0);
+	let dot_radius = (size * 0.075).max(1.0);
+	let mut image = egui::ColorImage::filled([width, height], egui::Color32::TRANSPARENT);
+	for y in 0..height {
+		for x in 0..width {
+			let dx = x as f32 + 0.5 - center_x;
+			let dy = y as f32 + 0.5 - center_y;
+			let distance = (dx * dx + dy * dy).sqrt();
+			let ring = (stroke * 0.5 + 0.5 - (distance - radius).abs()).clamp(0.0, 1.0);
+			let dot = (dot_radius + 0.5 - distance).clamp(0.0, 1.0);
+			let coverage = ring.max(dot);
+			if coverage > 0.0 {
+				image[(x, y)] =
+					egui::Color32::from_white_alpha((coverage * 255.0).round() as u8);
+			}
+		}
+	}
+	let side_bearing = (size * 0.06).max(0.5);
+	RasterizedGlyph {
+		bitmap: GlyphBitmap {
+			image,
+			offset_px: egui::emath::vec2(side_bearing, -(height as f32)),
+			is_color: false,
+		},
+		advance_px: width as f32 + 2.0 * side_bearing,
+	}
 }
 
 fn cjk_index(language: crate::i18n::Language) -> u32 {
@@ -1009,14 +1172,26 @@ std::thread_local! {
 }
 
 /// The bundled archive always inflates; a corrupt asset is a build defect, not a runtime path.
-fn cjk() -> Vec<u8> {
+fn inflate(archive: &[u8], capacity: usize, name: &str) -> Vec<u8> {
+	let mut font = Vec::with_capacity(capacity);
+	ruzstd::decoding::FrameDecoder::new()
+		.decode_all_to_vec(archive, &mut font)
+		.unwrap_or_else(|_| panic!("bundled {name} font archive"));
+	assert!(
+		font.len() <= MAX_FALLBACK_FONT_BYTES,
+		"bundled {name} font is unexpectedly large"
+	);
+	font
+}
+
+fn cjk_bytes() -> Vec<u8> {
 	#[cfg(test)]
 	CJK_DECODES.with(|count| count.set(count.get() + 1));
-	let mut font = Vec::with_capacity(CJK_BYTES);
-	ruzstd::decoding::FrameDecoder::new()
-		.decode_all_to_vec(CJK_ZSTD, &mut font)
-		.expect("bundled CJK font archive");
-	font
+	inflate(CJK_ZSTD, CJK_BYTES, "CJK")
+}
+
+fn cjk() -> Vec<u8> {
+	cjk_bytes()
 }
 
 fn definitions(with_cjk: bool) -> FontDefinitions {
@@ -1657,7 +1832,7 @@ mod tests {
 
 	#[test]
 	fn bundled_fallbacks_cover_multilingual_text_with_a_fixed_asset_budget() {
-		// The CJK face counts at its embedded (compressed) size.
+		// Every fallback counts at its embedded (compressed) size.
 		assert!(
 			CJK_ZSTD.len()
 				+ ARABIC.len()
@@ -1666,7 +1841,10 @@ mod tests {
 				+ INTER.len()
 				+ INTER_MEDIUM.len()
 				+ INTER_SEMIBOLD.len()
-				<= 16 * 1024 * 1024
+				+ EMOJI_ZSTD.len()
+				+ FULL_SYMBOLS_ZSTD.len()
+				+ UNIFONT_ZSTD.len()
+				<= 20 * 1024 * 1024
 		);
 		let collection = cjk();
 		assert_eq!(collection.len(), CJK_BYTES);
@@ -1730,6 +1908,105 @@ mod tests {
 			});
 		});
 		output.drop_without_applying_deltas();
+	}
+
+	#[test]
+	fn lazy_emoji_symbol_and_unknown_script_fallbacks_cover_missing_glyphs() {
+		let emoji = inflate(EMOJI_ZSTD, EMOJI_BYTES, "emoji");
+		let symbols = inflate(FULL_SYMBOLS_ZSTD, FULL_SYMBOLS_BYTES, "symbols");
+		let unifont = inflate(UNIFONT_ZSTD, UNIFONT_BYTES, "Unifont");
+		let emoji_face = skrifa::FontRef::new(&emoji).expect("Noto Emoji parses");
+		let symbol_face = skrifa::FontRef::new(&symbols).expect("Noto Sans Symbols parses");
+		let unifont_face = skrifa::FontRef::new(&unifont).expect("Unifont parses");
+		for c in "😀🫠🫨🛜❤☺✌☑‼⁉".chars() {
+			assert!(
+				emoji_face
+					.charmap()
+					.map(c)
+					.is_some_and(|id| id != skrifa::GlyphId::NOTDEF),
+				"Noto Emoji lacks {c}"
+			);
+		}
+		assert!(
+			symbol_face
+				.charmap()
+				.map('→')
+				.is_some_and(|id| id != skrifa::GlyphId::NOTDEF),
+			"Noto Sans Symbols lacks arrows"
+		);
+		for c in "กकאაԱᎠᐁကሀ╔⠁ᚠ".chars() {
+			assert!(
+				unifont_face
+					.charmap()
+					.map(c)
+					.is_some_and(|id| id != skrifa::GlyphId::NOTDEF),
+				"Unifont lacks unknown-script sample {c} ({:?})",
+				c
+			);
+		}
+
+		// The scan collects these characters for the lazy worker, while common accented
+		// Latin/Arabic text stays out of the extra pass.
+		let mut scan = CjkScan::default();
+		assert!(scan.text(&Arc::new(egui::text::LayoutJob {
+			text: "🫠 → ก".into(),
+			..Default::default()
+		})));
+		assert!(scan.extras.iter().any(|(_, ch)| *ch == 'ก'));
+		assert!(scan.extras.iter().any(|(_, ch)| *ch == '🫠'));
+		assert!(scan.chars.is_empty());
+		let mut scan = CjkScan::default();
+		assert!(!scan.text(&Arc::new(egui::text::LayoutJob {
+			text: "Latin — čeština العربية".into(),
+			..Default::default()
+		})));
+
+		let ctx = Context::default();
+		install(&ctx);
+		let base = definitions(false);
+		for name in ["Noto Sans Symbols", "Noto Emoji", "Unifont"] {
+			assert!(!base.font_data.contains_key(name));
+		}
+		let shared = ctx
+			.data(|data| data.get_temp::<Arc<Mutex<Shared>>>(egui::Id::unique(DEFINITIONS_KEY)))
+			.expect("font definitions");
+		install_fallbacks(&ctx, &shared, false, true);
+		ctx.run_ui(Default::default(), |ui| {
+			ui.fonts(|fonts| {
+				let definitions = fonts.definitions();
+				for name in ["Noto Sans Symbols", "Noto Emoji", "Unifont"] {
+					assert!(definitions.font_data.contains_key(name));
+					for family in [
+						FontFamily::Proportional,
+						FontFamily::Monospace,
+						FontFamily::Name(crate::design::MEDIUM.into()),
+						FontFamily::Name(crate::design::SEMIBOLD.into()),
+					] {
+						assert!(
+							definitions.families[&family].iter().any(|face| face == name),
+							"{name} missing from {family:?}"
+						);
+					}
+				}
+			});
+			ui.fonts_mut(|fonts| {
+				for family in [FontFamily::Proportional, FontFamily::Monospace] {
+					let font = FontId::new(14.0, family);
+					for c in "🫠→กक".chars() {
+						assert!(fonts.has_glyph(&font, c), "missing glyph: {c} ({c:?})");
+					}
+				}
+			});
+		})
+		.drop_without_applying_deltas();
+
+		let glyph = unknown_glyph(18.0);
+		assert!(!glyph.bitmap.is_color);
+		assert!(glyph.advance_px > 0.0);
+		let [width, height] = glyph.bitmap.image.resolution();
+		assert!(
+			(0..height).any(|y| (0..width).any(|x| glyph.bitmap.image[(x, y)].a() > 0))
+		);
 	}
 	#[test]
 	fn font_list_regrows_after_a_search_without_matches() {
