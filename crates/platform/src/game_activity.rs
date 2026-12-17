@@ -343,23 +343,18 @@ mod native {
 				inode: metadata.ino(),
 				uid,
 			};
-			// The socket is not accepted before chmod; peer credentials also gate every client.
+			// The socket is not accepted before chmod, so access is restricted to its owner.
 			fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
 			Ok(owned)
 		}
 
 		pub async fn accept(&mut self) -> io::Result<Stream> {
-			loop {
-				let (stream, _) = self.listener.accept().await?;
-				// Other users and already-closed peers (such as another client's stale-slot
-				// probe) are dropped without ending the listener.
-				if stream
-					.peer_cred()
-					.is_ok_and(|credentials| credentials.uid() == self.uid)
-				{
-					return Ok(stream);
-				}
-			}
+			// The socket lives in a private directory and is chmod 0600, so the kernel already
+			// restricts connect() to this user. Do not reject peers by SO_PEERCRED: under proot
+			// (Android/Bellatrix) the kernel reports the host app UID while geteuid() reports
+			// the emulated UID, which would silently close every local game connection.
+			let (stream, _) = self.listener.accept().await?;
+			Ok(stream)
 		}
 	}
 
