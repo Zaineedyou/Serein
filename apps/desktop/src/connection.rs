@@ -277,6 +277,7 @@ impl Connection {
 		let (presence_error_send, presence_error) = watch::channel(None);
 		let presence_send = own_presence.clone();
 		let (game_report, game_activity) = watch::channel(Ok(None));
+		let (activity_send, activity_receive) = watch::channel(None);
 		let (registered_games, registered_receive) = watch::channel(Vec::new());
 		let (running_send, running_game) = watch::channel(None);
 		let (spotify_send, spotify_activity) = watch::channel(None);
@@ -319,6 +320,10 @@ impl Connection {
                 // token ends the session through Gateway close 4004, a bot through READY.
                 let (identity_send,identity)=watch::channel(None::<model::User>);
                 let api=Arc::new(api);
+                // Rich Presence listens like Altair from the start, before READY names the user.
+                let _activity_task=AbortTask(tokio::spawn({let (identity,wake,api)=(identity.clone(),wake.clone(),api.clone());async move {
+                    crate::game_activity::run((share_receive,custom_receive,crate::game_activity::Registered{games:registered_receive,current:running_send}),activity_send,game_report,invite_send,wake,identity,api).await
+                }}));
 				// Only a saved login knows its account before READY.
 				let cached = expected_user.or(token_account).and_then(|id| cached_presence.get(&id)).cloned().filter(|presence| presence.valid());
 				let account_presence_send = Arc::new(account_presence_send);
@@ -387,17 +392,12 @@ impl Connection {
                 let emit=Arc::new(emit);
                 let (member_send,member_receive)=watch::channel(None);
                 let (voice_send,voice_receive)=mpsc::channel(8);
-				let (activity_send,activity_receive)=watch::channel(None);
 				let (member_query_send, member_query_receive) = watch::channel([None, None]);
 				let (sharing_api, sharing_identity, sharing_enabled, sharing_finished, sharing_wake) = (api.clone(), identity.clone(), share_receive.clone(), finished.clone(), wake.clone());
                 let _sharing_task=AbortTask(tokio::spawn(async move {
                     if identified(sharing_identity).await.is_none() { return; }
                     run_activity_sharing(sharing_api, sharing_enabled, sharing_requests, sharing_report, sharing_finished, sharing_wake).await;
                 }));
-				let _activity_task=AbortTask(tokio::spawn({let (identity,wake,api)=(identity.clone(),wake.clone(),api.clone());async move {
-					let Some(user)=identified(identity).await else {return;};
-					crate::game_activity::run((share_receive,custom_receive,crate::game_activity::Registered{games:registered_receive,current:running_send}),activity_send,game_report,invite_send,wake,user,api).await
-				}}));
 				let _spotify_task=AbortTask(tokio::spawn({let (identity,wake,api,presence)=(identity.clone(),wake.clone(),api.clone(),presence_receive.clone());async move {
 					let Some(user)=identified(identity).await else {return;};
 					crate::spotify::run(api,user.id,presence,spotify_send,wake).await

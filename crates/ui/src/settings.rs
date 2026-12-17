@@ -1745,10 +1745,10 @@ impl MessagingUi {
 				None
 			};
 			// The game itself is shown under Current Game; this row is about sharing it.
-			let title = if !self.share_game_activity {
-				"settings-activity-sharing-is-off"
-			} else if playing {
+			let title = if playing {
 				"settings-activity-sharing-your-game"
+			} else if !self.share_game_activity {
+				"settings-activity-sharing-is-off"
 			} else {
 				"settings-activity-looking"
 			};

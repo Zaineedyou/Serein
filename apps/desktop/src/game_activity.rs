@@ -1,5 +1,6 @@
 //! Local Rich Presence: Discord-compatible IPC and WebSocket transports plus opt-in
-//! detection of running games. Everything here is off until activity sharing is enabled.
+//! detection of running games. Rich Presence is served whenever a session exists, like
+//! Altair; the activity sharing setting only controls automatic process detection.
 use discord_api::{
 	detectable::{Game, Index},
 	external_assets::external_image_url,
@@ -32,7 +33,7 @@ use tokio_tungstenite::{
 mod custom;
 
 pub type Detection = Result<Option<model::RichActivity>, &'static str>;
-const MAX_CLIENTS: usize = 8;
+const MAX_CLIENTS: usize = 64;
 /// Two images per activity, and a client normally repeats the same pair.
 const MAX_EXTERNAL_CACHE: usize = 8;
 /// Artwork uploaded while a game runs is picked up, without polling Discord per update.
@@ -119,7 +120,8 @@ pub struct Registered {
 	pub current: watch::Sender<Option<RunningGame>>,
 }
 
-/// Sharing owns the listeners and all clients. Dropping it cancels every pending operation.
+/// Rich Presence is always served while the session lives; the sharing toggle only controls
+/// process detection. Dropping the session cancels every pending operation.
 pub async fn run(
 	sharing: (
 		watch::Receiver<bool>,
@@ -130,26 +132,27 @@ pub async fn run(
 	report: watch::Sender<Detection>,
 	invites: watch::Sender<Option<(u64, String)>>,
 	ctx: egui::Context,
-	user: User,
+	user: watch::Receiver<Option<User>>,
 	api: Arc<discord_api::DiscordApi>,
 ) {
 	let (enabled, custom_requests, registered) = sharing;
 	let registered = &registered;
-	run_enabled(enabled, &activity, &report, &ctx, || async {
-		let _clear = ClearCurrent(&registered.current);
-		let service = Service {
-			cooldown: Arc::new(tokio::sync::Mutex::new(Instant::now())),
-			api: api.clone(),
-		};
-		let (detected_send, mut detected) = watch::channel(None);
-		let (detected_report_send, mut detected_report) = watch::channel(Ok(None));
-		let (custom_send, mut custom_report) = watch::channel(Ok(None));
-		let _custom = Abort(tokio::spawn(custom::run(
-			custom_requests.clone(),
-			custom_send,
-			service.clone(),
-		)));
+	let _clear = ClearCurrent(&registered.current);
+	let service = Service {
+		cooldown: Arc::new(tokio::sync::Mutex::new(Instant::now())),
+		api: api.clone(),
+	};
+	let (detected_send, mut detected) = watch::channel(None);
+	let (detected_report_send, mut detected_report) = watch::channel(Ok(None));
+	let (custom_send, mut custom_report) = watch::channel(Ok(None));
+	let _custom = Abort(tokio::spawn(custom::run(
+		custom_requests,
+		custom_send,
+		service.clone(),
+	)));
+	loop {
 		let listener = listen(
+			&enabled,
 			&detected_send,
 			&detected_report_send,
 			&invites,
@@ -167,9 +170,9 @@ pub async fn run(
 					detected_send.send_replace(None);
 					let _ = detected_report_send.send_replace(result.map(|()| None));
 				}
-				result = detected.changed() => { if result.is_err() { return Ok(()); } }
-				result = detected_report.changed() => { if result.is_err() { return Ok(()); } }
-				result = custom_report.changed() => { if result.is_err() { return Ok(()); } }
+				result = detected.changed() => { if result.is_err() { return; } }
+				result = detected_report.changed() => { if result.is_err() { return; } }
+				result = custom_report.changed() => { if result.is_err() { return; } }
 			}
 			let custom = custom_report.borrow_and_update().clone();
 			let (latest, display) = match custom {
@@ -193,46 +196,11 @@ pub async fn run(
 			});
 			let _ = report.send_replace(display);
 			ctx.request_repaint();
-		}
-	})
-	.await;
-}
-async fn run_enabled<F, Fut>(
-	mut enabled: watch::Receiver<bool>,
-	activity: &watch::Sender<Option<Activity>>,
-	report: &watch::Sender<Detection>,
-	ctx: &egui::Context,
-	start: F,
-) where
-	F: Fn() -> Fut,
-	Fut: std::future::Future<Output = Result<(), &'static str>>,
-{
-	loop {
-		activity.send_replace(None);
-		let _ = report.send_replace(Ok(None));
-		ctx.request_repaint();
-		while !*enabled.borrow_and_update() {
-			if enabled.changed().await.is_err() {
-				return;
+			if !listening {
+				// Keep retrying in the background instead of requiring a toggle cycle.
+				tokio::time::sleep(Duration::from_secs(5)).await;
+				break;
 			}
-		}
-		tokio::select! {
-			biased;
-			_ = enabled.changed() => {},
-			result = start() => {
-				if let Err(error) = result {
-					activity.send_replace(None);
-					let _ = report.send_replace(Err(error));
-					ctx.request_repaint();
-				}
-				// Do not repeatedly bind or retry failed metadata/service operations.
-				if enabled.changed().await.is_err() { return; }
-			}
-		}
-		if enabled.has_changed().is_err() {
-			activity.send_replace(None);
-			let _ = report.send_replace(Ok(None));
-			return;
 		}
 	}
 }
@@ -254,17 +222,18 @@ impl Drop for Abort {
 }
 
 async fn listen<A: Applications>(
+	enabled: &watch::Receiver<bool>,
 	activity: &watch::Sender<Option<Activity>>,
 	report: &watch::Sender<Detection>,
 	invites: &watch::Sender<Option<(u64, String)>>,
 	ctx: &egui::Context,
-	user: &User,
+	user: &watch::Receiver<Option<User>>,
 	service: &A,
 	registered: &Registered,
 ) -> Result<(), &'static str> {
-	let mut listener = platform::game_activity::Listener::bind().map_err(
-		|_| "Game activity is unavailable. Close other Discord clients, then turn sharing off and on.",
-	)?;
+	let mut listener = platform::game_activity::Listener::bind().map_err(|_| {
+		"Game activity is unavailable. Close other Discord clients; Serein retries automatically."
+	})?;
 	// Browser and Electron clients speak the same RPC over localhost. Its absence is not fatal.
 	let web = bind_web().await;
 	let (send, mut receive) = mpsc::channel::<Update>(16);
@@ -274,48 +243,39 @@ async fn listen<A: Applications>(
 	let mut slots = [false; MAX_CLIENTS];
 	let mut values: [Option<(Instant, Activity)>; MAX_CLIENTS] = std::array::from_fn(|_| None);
 	let mut scanned = None;
-	let mut next_accept_ipc = Instant::now();
-	let mut next_accept_web = Instant::now();
 	let mut invite_count = 0;
 	let _scanner = Abort(tokio::spawn(scan(
 		service.clone(),
 		scan_send,
 		registered.games.clone(),
 		registered.current.clone(),
+		enabled.clone(),
 		ctx.clone(),
 	)));
 	loop {
 		tokio::select! {
-			// An admission interval also bounds credential-free metadata requests (two per client).
-			accepted = async {
-				tokio::time::sleep_until(next_accept_ipc).await;
-				listener.accept().await
-			}, if workers.len() < MAX_CLIENTS => {
-				let stream = accepted.map_err(|_| "Game activity stopped. Turn sharing off and on to retry.")?;
-				next_accept_ipc = Instant::now() + Duration::from_secs(5);
+			// Accept immediately, like Altair: games normally connect right at launch.
+			accepted = listener.accept(), if workers.len() < MAX_CLIENTS => {
+				let stream = accepted.map_err(|_| "Game activity stopped; Serein retries automatically.")?;
 				let slot = claim(&mut slots);
-				let (send, user, service, invites) = (send.clone(), user.clone(), service.clone(), invite_send.clone());
+				let (send, user, service, invites) = (send.clone(), user.borrow().clone(), service.clone(), invite_send.clone());
 				workers.spawn(async move {
-					(slot, serve_ipc(stream, &user, send, slot, invites, &service).await)
+					(slot, serve_ipc(stream, user.as_ref(), send, slot, invites, &service).await)
 				});
 			},
 			accepted = async {
 				match &web {
-					Some(listener) => {
-						tokio::time::sleep_until(next_accept_web).await;
-						listener.accept().await.map(Some)
-					}
+					Some(listener) => listener.accept().await.map(Some),
 					// Never resolves: an unavailable WebSocket port must not spin this loop.
 					None => std::future::pending().await,
 				}
 			}, if workers.len() < MAX_CLIENTS => {
-				next_accept_web = Instant::now() + Duration::from_secs(5);
 				let Ok(Some((stream, peer))) = accepted else { continue };
 				if !peer.ip().is_loopback() { continue; }
 				let slot = claim(&mut slots);
-				let (send, user, service, invites) = (send.clone(), user.clone(), service.clone(), invite_send.clone());
+				let (send, user, service, invites) = (send.clone(), user.borrow().clone(), service.clone(), invite_send.clone());
 				workers.spawn(async move {
-					(slot, serve_web(stream, &user, send, slot, invites, &service).await)
+					(slot, serve_web(stream, user.as_ref(), send, slot, invites, &service).await)
 				});
 			},
 			Some((slot, value)) = receive.recv() => {
@@ -476,6 +436,7 @@ struct Session<'a, A> {
 	application: Id,
 	service: &'a A,
 	metadata: Option<Metadata>,
+	metadata_failed: bool,
 	refreshed: Option<Instant>,
 	external: Vec<(String, String)>,
 }
@@ -485,9 +446,33 @@ impl<'a, A: Applications> Session<'a, A> {
 			application,
 			service,
 			metadata: None,
+			metadata_failed: false,
 			refreshed: None,
 			external: Vec::new(),
 		}
+	}
+	/// A local game's activity never drops its connection because a public application lookup
+	/// failed: the name falls back to "a game" with no artwork, matching Altair's RPC server.
+	async fn client_activity(&mut self, fields: rpc::ActivityFields) -> Option<Activity> {
+		if self.metadata.is_none() {
+			match self.service.metadata(self.application).await {
+				Ok(metadata) => self.metadata = Some(metadata),
+				Err(_) => {
+					self.metadata_failed = true;
+					self.metadata = Some(Metadata {
+						name: "a game".into(),
+						assets: Vec::new(),
+					});
+				}
+			}
+		}
+		let name = self.metadata.as_ref()?.name.clone();
+		let mut value = fields.into_activity(self.application, name).ok()?;
+		if let Some(assets) = value.assets.take() {
+			value.assets = Some(self.resolve(assets).await);
+		}
+		value.validate().ok()?;
+		Some(value)
 	}
 	async fn activity(&mut self, fields: rpc::ActivityFields) -> Result<Activity, &'static str> {
 		if self.metadata.is_none() {
@@ -563,9 +548,10 @@ impl<'a, A: Applications> Session<'a, A> {
 			return Some(id);
 		}
 		// A launcher may upload artwork seconds after it connects; refetch, but not per update.
-		if self
-			.refreshed
-			.is_none_or(|at| at.elapsed() >= ASSET_REFRESH)
+		if !self.metadata_failed
+			&& self
+				.refreshed
+				.is_none_or(|at| at.elapsed() >= ASSET_REFRESH)
 		{
 			self.refreshed = Some(Instant::now());
 			if let Ok(assets) = self.service.assets(self.application).await
@@ -634,7 +620,7 @@ impl Channel for Web {
 
 async fn serve_ipc<S, A>(
 	mut stream: S,
-	user: &User,
+	user: Option<&User>,
 	send: mpsc::Sender<Update>,
 	slot: usize,
 	invites: mpsc::Sender<String>,
@@ -653,10 +639,11 @@ where
 	}
 	let application = rpc::decode_handshake(&bytes).map_err(|_| INVALID)?;
 	let mut channel = Ipc(stream);
-	channel
-		.reply(&rpc::ready(user.id, &user.name))
-		.await
-		.map_err(|_| INVALID)?;
+	let ready = match user {
+		Some(user) => rpc::ready(user.id, &user.name),
+		None => rpc::ready_waiting(),
+	};
+	channel.reply(&ready).await.map_err(|_| INVALID)?;
 	serve(channel, application, send, slot, invites, service).await
 }
 
@@ -665,7 +652,7 @@ where
 #[allow(clippy::result_large_err)]
 async fn serve_web<A: Applications>(
 	stream: TcpStream,
-	user: &User,
+	user: Option<&User>,
 	send: mpsc::Sender<Update>,
 	slot: usize,
 	invites: mpsc::Sender<String>,
@@ -702,10 +689,11 @@ async fn serve_web<A: Applications>(
 		return Ok(());
 	};
 	let mut channel = Web(socket);
-	channel
-		.reply(&rpc::ready(user.id, &user.name))
-		.await
-		.map_err(|_| INVALID)?;
+	let ready = match user {
+		Some(user) => rpc::ready(user.id, &user.name),
+		None => rpc::ready_waiting(),
+	};
+	channel.reply(&ready).await.map_err(|_| INVALID)?;
 	serve(channel, application, send, slot, invites, service).await
 }
 
@@ -759,12 +747,26 @@ async fn serve<C: Channel, A: Applications>(
 			Ok(Request::SetActivity(command)) => {
 				let ack = rpc::acknowledge(&command);
 				let value = match command.activity {
-					Some(fields) => Some(session.activity(fields).await?),
+					Some(fields) => session.client_activity(fields).await,
 					None => None,
 				};
 				// A client that disconnected during a lookup must not publish stale activity.
 				channel.reply(&ack).await.map_err(|_| INVALID)?;
 				send.send((slot, value)).await.map_err(|_| INVALID)?;
+			}
+			Ok(Request::Subscribe {
+				command,
+				nonce,
+				event,
+			}) => {
+				channel
+					.reply(&rpc::subscribe_acknowledge(
+						command,
+						&nonce,
+						event.as_deref(),
+					))
+					.await
+					.map_err(|_| INVALID)?;
 			}
 			Ok(Request::Invite { nonce, code }) => {
 				// Handing an invite to the client only opens a dialog; joining stays confirmed.
@@ -779,8 +781,6 @@ async fn serve<C: Channel, A: Applications>(
 				.await
 				.map_err(|_| INVALID)?,
 		}
-		// Backpressure on chatty local senders; no polling when clients are idle.
-		tokio::time::sleep(Duration::from_millis(100)).await;
 	}
 }
 
@@ -790,12 +790,30 @@ async fn scan<A: Applications>(
 	send: mpsc::Sender<Option<Activity>>,
 	mut registered: watch::Receiver<Vec<RegisteredGame>>,
 	report: watch::Sender<Option<RunningGame>>,
+	mut enabled: watch::Receiver<bool>,
 	ctx: egui::Context,
 ) {
 	// A failed list download still leaves the user's own games detectable.
 	let games = Index::new(&detectable(&service).await.unwrap_or_default());
 	let mut current: Option<(RunningGame, u64)> = None;
+	let mut announced = false;
 	loop {
+		if !*enabled.borrow_and_update() {
+			if current.is_some() || announced {
+				current = None;
+				announced = false;
+				report.send_replace(None);
+				ctx.request_repaint();
+				if send.send(None).await.is_err() {
+					return;
+				}
+			}
+			if enabled.changed().await.is_err() {
+				return;
+			}
+			continue;
+		}
+		announced = true;
 		let paths = tokio::task::spawn_blocking(platform::processes::running).await;
 		let found = paths.ok().and_then(Result::ok).and_then(|paths| {
 			choose(
@@ -838,6 +856,7 @@ async fn scan<A: Applications>(
 		tokio::select! {
 			_ = tokio::time::sleep(SCAN_INTERVAL) => {}
 			changed = registered.changed() => if changed.is_err() { return },
+			changed = enabled.changed() => if changed.is_err() { return },
 		}
 	}
 }
@@ -1034,6 +1053,7 @@ mod tests {
 		proxy_calls: Arc<AtomicUsize>,
 		started: Arc<Notify>,
 		release: Option<Arc<Notify>>,
+		metadata_error: bool,
 		games: Arc<Vec<Game>>,
 	}
 	impl Default for Offline {
@@ -1048,6 +1068,7 @@ mod tests {
 				proxy_calls: Arc::new(AtomicUsize::new(0)),
 				started: Arc::new(Notify::new()),
 				release: None,
+				metadata_error: false,
 				games: Arc::new(Vec::new()),
 			}
 		}
@@ -1057,6 +1078,9 @@ mod tests {
 			self.started.notify_one();
 			if let Some(release) = &self.release {
 				release.notified().await;
+			}
+			if self.metadata_error {
+				return Err("Application lookup failed.");
 			}
 			Ok(Metadata {
 				name: "A game outside the old list".into(),
@@ -1102,7 +1126,7 @@ mod tests {
 		let service = Offline::default();
 		let worker =
 			tokio::spawn(
-				async move { serve_ipc(server, &user(), send, 0, invites, &service).await },
+				async move { serve_ipc(server, Some(&user()), send, 0, invites, &service).await },
 			);
 		handshake(&mut game).await;
 		write_frame(
@@ -1112,8 +1136,9 @@ mod tests {
 		)
 		.await
 		.unwrap();
-		let error = read_frame(&mut game).await.unwrap();
-		assert!(String::from_utf8(error.1).unwrap().contains("subscription"));
+		let ack = read_frame(&mut game).await.unwrap();
+		let ack = String::from_utf8(ack.1).unwrap();
+		assert!(ack.contains("subscription") && ack.contains("SUBSCRIBE"));
 		write_frame(&mut game, 3, b"ping").await.unwrap();
 		assert_eq!(read_frame(&mut game).await.unwrap(), (4, b"ping".to_vec()));
 		write_frame(&mut game, 1, br#"{"cmd":"SET_ACTIVITY","nonce":"one","args":{"pid":123,"activity":{"details":"Level 4","state":"In match","timestamps":{"start":1700000000},"assets":{"large_image":"map","small_image":"https://localhost/private"},"secrets":{"join":"synthetic-not-forwarded"}}}}"#).await.unwrap();
@@ -1251,7 +1276,7 @@ mod tests {
 				results.push(
 					serve_web(
 						stream,
-						&user(),
+						Some(&user()),
 						send.clone(),
 						slot,
 						invites.clone(),
@@ -1326,7 +1351,7 @@ mod tests {
 		let started = service.started.clone();
 		let worker =
 			tokio::spawn(
-				async move { serve_ipc(server, &user(), send, 0, invites, &service).await },
+				async move { serve_ipc(server, Some(&user()), send, 0, invites, &service).await },
 			);
 		write_frame(&mut game, 0, br#"{"v":1,"client_id":"7"}"#)
 			.await
@@ -1606,76 +1631,33 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn disable_and_sender_close_cancel_the_session_and_clear_latest() {
-		use std::sync::atomic::{AtomicUsize, Ordering};
-		struct Running(Arc<AtomicUsize>);
-		impl Drop for Running {
-			fn drop(&mut self) {
-				self.0.fetch_sub(1, Ordering::SeqCst);
-			}
-		}
-		let (enabled, receiver) = watch::channel(false);
-		let (activity, mut changes) = watch::channel(None);
-		let (report, _) = watch::channel(Ok(None));
-		let running = Arc::new(AtomicUsize::new(0));
-		let count = running.clone();
+	async fn metadata_failure_falls_back_to_a_game_and_still_acknowledges() {
+		let (mut game, server) = tokio::io::duplex(4096);
+		let (send, mut receive) = mpsc::channel(16);
+		let (invites, _held) = mpsc::channel(4);
+		let service = Offline {
+			metadata_error: true,
+			..Offline::default()
+		};
 		let worker = tokio::spawn(async move {
-			run_enabled(
-				receiver,
-				&activity,
-				&report,
-				&egui::Context::default(),
-				|| async {
-					count.fetch_add(1, Ordering::SeqCst);
-					let _running = Running(count.clone());
-					activity.send_replace(Some(
-						rpc::ActivityFields::default()
-							.into_activity(model::Id(7), "Synthetic game".into())
-							.unwrap(),
-					));
-					std::future::pending().await
-				},
-			)
-			.await;
+			serve_ipc(server, Some(&user()), send, 0, invites, &service).await
 		});
-		tokio::task::yield_now().await;
-		assert_eq!(running.load(Ordering::SeqCst), 0);
-		for stop_with_drop in [false, true] {
-			enabled.send(true).unwrap();
-			timeout(Duration::from_secs(2), async {
-				loop {
-					changes.changed().await.unwrap();
-					if changes.borrow_and_update().is_some() {
-						break;
-					}
-				}
-			})
-			.await
-			.unwrap();
-			assert_eq!(running.load(Ordering::SeqCst), 1);
-			if stop_with_drop {
-				break;
-			}
-			enabled.send(false).unwrap();
-			timeout(Duration::from_secs(2), async {
-				loop {
-					changes.changed().await.unwrap();
-					if changes.borrow_and_update().is_none() {
-						break;
-					}
-				}
-			})
-			.await
-			.unwrap();
-			assert_eq!(running.load(Ordering::SeqCst), 0);
-		}
-		drop(enabled);
+		handshake(&mut game).await;
+		write_frame(&mut game, 1, br#"{"cmd":"SET_ACTIVITY","nonce":"fallback","args":{"pid":123,"activity":{"details":"Still shown","assets":{"large_image":"map"}}}}"#).await.unwrap();
+		let ack = read_frame(&mut game).await.unwrap();
+		assert!(String::from_utf8(ack.1).unwrap().contains("fallback"));
+		let (_, value) = receive.recv().await.unwrap();
+		let value = value.unwrap();
+		assert_eq!(value.application_id, model::Id(7));
+		assert_eq!(value.name, "a game");
+		assert_eq!(value.details.as_deref(), Some("Still shown"));
+		assert!(value.assets.is_none());
+		drop(game);
 		timeout(Duration::from_secs(2), worker)
 			.await
 			.unwrap()
+			.unwrap()
 			.unwrap();
-		assert!(changes.borrow().is_none());
-		assert_eq!(running.load(Ordering::SeqCst), 0);
 	}
 
 	#[test]

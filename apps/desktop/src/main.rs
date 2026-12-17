@@ -3862,8 +3862,12 @@ impl Desktop {
 				*current = registered.to_vec();
 				true
 			});
-			if self.game_activity.enabled && self.state.gateway_connected {
-				self.messaging.running_game = connection.running_game.borrow().clone();
+			if self.state.gateway_connected {
+				self.messaging.running_game = connection
+					.running_game
+					.borrow()
+					.clone()
+					.filter(|_| self.game_activity.enabled);
 			}
 			connection.share_activity.send_if_modified(|enabled| {
 				if *enabled == self.game_activity.enabled {
@@ -3880,7 +3884,7 @@ impl Desktop {
 				self.messaging
 					.open_rpc_invite(self.state.generation, code.clone());
 			}
-			if self.game_activity.enabled && self.state.gateway_connected {
+			if self.state.gateway_connected {
 				match &*connection.game_activity.borrow() {
 					Ok(game) => {
 						self.messaging.own_game = game.as_ref().map(model::RichActivity::summary);

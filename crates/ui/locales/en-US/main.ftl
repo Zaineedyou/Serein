@@ -3624,7 +3624,7 @@ settings-account-page-session = Session
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Signed in with your Discord account
 # Context: activity_settings
-settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detect running games and ask Discord to share them as activity.
+settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detect running games and share them as activity. Games that report Discord Rich Presence work even when this is off.
 # Context: activity_settings
 settings-activity-settings-share-game-activity = Share game activity
 # Context: activity_settings
@@ -3672,7 +3672,7 @@ settings-activity-reported-by-game = Reported by the game through Rich Presence.
 # Context: activity_settings
 settings-activity-no-game-detected = No game detected
 # Context: activity_settings
-settings-activity-turn-on-sharing = Turn on Share game activity above to detect games.
+settings-activity-turn-on-sharing = Turn on Share game activity above to detect running games automatically.
 # Context: activity_settings
 settings-activity-not-seeing-your-game = Not seeing your game?
 # Context: activity_settings

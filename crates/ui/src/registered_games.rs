@@ -81,11 +81,7 @@ impl MessagingUi {
 						}
 					});
 				});
-			} else if let Some(own) = self
-				.own_game
-				.as_deref()
-				.filter(|_| self.share_game_activity)
-			{
+			} else if let Some(own) = self.own_game.as_deref() {
 				// A game speaking Rich Presence names itself; there is nothing to rename.
 				ui.label(design::semibold(ui, own, 16.0).color(p.text_strong));
 				ui.label(

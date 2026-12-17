@@ -3309,12 +3309,7 @@ impl MessagingUi {
 																	self.own_presence
 																		.custom_status
 																		.clone()
-																} else if let Some(game) = self
-																	.own_game
-																	.as_deref()
-																	.filter(|_| {
-																		self.share_game_activity
-																	}) {
+																} else if let Some(game) = self.own_game.as_deref() {
 																	game.to_owned()
 																} else if state.demo {
 																	language.text("offline-preview")

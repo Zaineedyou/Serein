@@ -73,7 +73,9 @@ fn valid_link(value: &str) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ActivityFields {
-	#[serde(default, rename = "type")]
+	/// Like Discord's own RPC server, Playback types other than Playing, Listening, Watching
+	/// and Competing fall back to Playing instead of failing the activity.
+	#[serde(default, rename = "type", deserialize_with = "activity_kind")]
 	pub kind: u8,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub details: Option<String>,
@@ -90,6 +92,16 @@ pub struct ActivityFields {
 		skip_serializing_if = "Option::is_none"
 	)]
 	pub status_display_type: Option<u8>,
+}
+
+/// Keeps the gateway's activity kinds and maps anything else to Playing, as Discord's client
+/// does for activities set over RPC.
+fn activity_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+	let value = Value::deserialize(d)?;
+	Ok(match value.as_u64() {
+		Some(kind @ (0 | 2 | 3 | 5)) => kind as u8,
+		_ => 0,
+	})
 }
 
 /// Keeps 0-2 and drops anything else (negative, out of `u8` range, a string) instead of
@@ -335,6 +347,13 @@ pub fn decode_command(bytes: &[u8]) -> Result<SetActivity, DecodeError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
 	SetActivity(Box<SetActivity>),
+	/// `SUBSCRIBE` / `UNSUBSCRIBE`: acknowledged like Altair's RPC server so games that ask for
+	/// Rich Presence events keep their connection healthy.
+	Subscribe {
+		command: &'static str,
+		nonce: String,
+		event: Option<String>,
+	},
 	/// `INVITE_BROWSER`: the caller asks the client to show an invite. Joining stays user-confirmed.
 	Invite {
 		nonce: String,
@@ -347,6 +366,22 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, DecodeError> {
 	match value.get("cmd").and_then(Value::as_str) {
 		Some("SET_ACTIVITY") => {
 			decode_command(bytes).map(|activity| Request::SetActivity(Box::new(activity)))
+		}
+		Some(command @ ("SUBSCRIBE" | "UNSUBSCRIBE")) => {
+			let nonce = decode_nonce(&value)?;
+			let event = value
+				.get("evt")
+				.and_then(Value::as_str)
+				.filter(|event| text_valid(event, 128))
+				.map(str::to_owned);
+			Ok(Request::Subscribe {
+				command: match command {
+					"SUBSCRIBE" => "SUBSCRIBE",
+					_ => "UNSUBSCRIBE",
+				},
+				nonce,
+				event,
+			})
 		}
 		Some("INVITE_BROWSER") => {
 			let nonce = decode_nonce(&value)?;
@@ -382,6 +417,13 @@ fn decode_nonce(value: &Value) -> Result<String, DecodeError> {
 		.ok_or(DecodeError)
 }
 
+/// Answers SUBSCRIBE and UNSUBSCRIBE the way Altair's RPC server does.
+pub fn subscribe_acknowledge(command: &str, nonce: &str, event: Option<&str>) -> Vec<u8> {
+	json!({"cmd":command,"evt":null,"nonce":nonce,"data":{"evt":event}})
+		.to_string()
+		.into_bytes()
+}
+
 /// Acknowledges that the invite was handed to the client, never that the user joined.
 pub fn invite_acknowledge(nonce: &str, code: &str) -> Vec<u8> {
 	json!({"cmd":"INVITE_BROWSER","evt":null,"nonce":nonce,"data":{"code":code}})
@@ -395,9 +437,21 @@ pub fn ready(user_id: Id, username: &str) -> Vec<u8> {
 		.filter(|c| !c.is_control())
 		.take(128)
 		.collect();
+	ready_with_user(Some((user_id, &username)))
+}
+
+/// READY before the gateway has named the account, like Altair's RPC server.
+pub fn ready_waiting() -> Vec<u8> {
+	ready_with_user(None)
+}
+
+fn ready_with_user(user: Option<(Id, &str)>) -> Vec<u8> {
+	let user = user.map_or(Value::Null, |(user_id, username)| {
+		json!({"id":user_id,"username":username,"discriminator":"0","avatar":null})
+	});
 	json!({"cmd":"DISPATCH","evt":"READY","data":{
 		"v":1,"config":{"cdn_host":"cdn.discordapp.com","api_endpoint":"//discord.com/api","environment":"production"},
-		"user":{"id":user_id,"username":username,"discriminator":"0","avatar":null}
+		"user":user
 	}}).to_string().into_bytes()
 }
 
@@ -567,12 +621,33 @@ mod tests {
 			.into_activity(Id(42), "Modern SDK".into())
 			.unwrap();
 			assert_eq!(millis.timestamps.unwrap().start, Some(1_700_000_000_000));
-			let error: Value = serde_json::from_slice(&error_for_payload(
+			let Request::Subscribe {
+				command,
+				nonce,
+				event,
+			} = decode_request(
 				br#"{"cmd":"SUBSCRIBE","nonce":"subscribe-1","evt":"ACTIVITY_JOIN"}"#,
+			)
+			.unwrap()
+			else {
+				panic!("a subscription request must decode as one")
+			};
+			assert_eq!(
+				(command, nonce.as_str(), event.as_deref()),
+				("SUBSCRIBE", "subscribe-1", Some("ACTIVITY_JOIN"))
+			);
+			let ack: Value =
+				serde_json::from_slice(&subscribe_acknowledge(command, &nonce, event.as_deref()))
+					.unwrap();
+			assert_eq!(ack["cmd"], "SUBSCRIBE");
+			assert_eq!(ack["nonce"], "subscribe-1");
+			assert_eq!(ack["data"]["evt"], "ACTIVITY_JOIN");
+			let error: Value = serde_json::from_slice(&error_for_payload(
+				br#"{"cmd":"AUTHORIZE","nonce":"authorize-1","args":{"scopes":["rpc"]}}"#,
 			))
 			.unwrap();
-			assert_eq!(error["cmd"], "SUBSCRIBE");
-			assert_eq!(error["nonce"], "subscribe-1");
+			assert_eq!(error["cmd"], "AUTHORIZE");
+			assert_eq!(error["nonce"], "authorize-1");
 			assert_eq!(error["evt"], "ERROR");
 			let error: Value = serde_json::from_slice(&error_for_payload(
 				json!({"cmd":"x".repeat(1000),"nonce":"x".repeat(1000)})
@@ -626,10 +701,22 @@ mod tests {
 			}
 			assert!(decode_handshake(&vec![b' '; MAX_FRAME_BYTES + 1]).is_err());
 			assert!(decode_command(&vec![b' '; MAX_FRAME_BYTES + 1]).is_err());
+			for (sent, decoded) in [
+				(json!({"type":1}), 0),
+				(json!({"type":4}), 0),
+				(json!({"type":7}), 0),
+				(json!({"type":"4"}), 0),
+				(json!({"type":2}), 2),
+				(json!({"type":5}), 5),
+			] {
+				let fields = decode_command(&command(sent))
+					.unwrap()
+					.activity
+					.unwrap();
+				assert_eq!(fields.kind, decoded);
+			}
 			for activity in [
 				json!([]),
-				json!({"type":1}),
-				json!({"type":4}),
 				json!({"details":"x".repeat(129)}),
 				json!({"state":"é".repeat(65)}),
 				json!({"details":"bad\ntext"}),
