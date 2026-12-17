@@ -446,9 +446,10 @@ pub fn ready_waiting() -> Vec<u8> {
 }
 
 fn ready_with_user(user: Option<(Id, &str)>) -> Vec<u8> {
-	let user = user.map_or(Value::Null, |(user_id, username)| {
-		json!({"id":user_id,"username":username,"discriminator":"0","avatar":null})
-	});
+	let user = user.map_or(
+		Value::Null,
+		|(user_id, username)| json!({"id":user_id,"username":username,"discriminator":"0","avatar":null}),
+	);
 	json!({"cmd":"DISPATCH","evt":"READY","data":{
 		"v":1,"config":{"cdn_host":"cdn.discordapp.com","api_endpoint":"//discord.com/api","environment":"production"},
 		"user":user
@@ -709,10 +710,7 @@ mod tests {
 				(json!({"type":2}), 2),
 				(json!({"type":5}), 5),
 			] {
-				let fields = decode_command(&command(sent))
-					.unwrap()
-					.activity
-					.unwrap();
+				let fields = decode_command(&command(sent)).unwrap().activity.unwrap();
 				assert_eq!(fields.kind, decoded);
 			}
 			for activity in [

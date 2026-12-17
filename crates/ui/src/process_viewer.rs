@@ -7,9 +7,7 @@
 
 use crate::{design, i18n};
 use diagnostics::ProcessInfo;
-use egui::{
-	Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
-};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -158,11 +156,7 @@ impl Viewer {
 		);
 		let memory_label = format!("{memory_top:.0} MB");
 		let cpu_label = format!("{cpu_top:.0}%");
-		let graph_width = if wide {
-			(width - gap) * 0.5
-		} else {
-			width
-		};
+		let graph_width = if wide { (width - gap) * 0.5 } else { width };
 		if wide {
 			let (row, _) = ui.allocate_exact_size(vec2(width, 118.0), Sense::hover());
 			graph(
@@ -204,15 +198,7 @@ impl Viewer {
 				),
 			] {
 				let (row, _) = ui.allocate_exact_size(vec2(width, 118.0), Sense::hover());
-				graph(
-					ui,
-					row,
-					title,
-					values,
-					ceiling,
-					top_label,
-					color,
-				);
+				graph(ui, row, title, values, ceiling, top_label, color);
 			}
 		}
 		// ---- the processes ----
@@ -256,10 +242,7 @@ impl Viewer {
 					],
 				)
 			} else {
-				i18n::translate_args(
-					"process-viewer-uptime-s",
-					&[("s", &uptime.to_string())],
-				)
+				i18n::translate_args("process-viewer-uptime-s", &[("s", &uptime.to_string())])
 			};
 			let rows = [
 				(
@@ -315,8 +298,12 @@ impl Viewer {
 		// ---- hand memory back ----
 		let mut clicked = false;
 		ui.horizontal_wrapped(|ui| {
-			if design::button(ui, "process-viewer-free-memory", design::ButtonKind::Outline)
-				.clicked()
+			if design::button(
+				ui,
+				"process-viewer-free-memory",
+				design::ButtonKind::Outline,
+			)
+			.clicked()
 			{
 				clicked = true;
 			}
@@ -325,10 +312,7 @@ impl Viewer {
 				.filter(|(_, at)| at.elapsed() < Duration::from_secs(8))
 			{
 				let text = if freed > 0 {
-					i18n::translate_args(
-						"process-viewer-freed",
-						&[("freed", &freed.to_string())],
-					)
+					i18n::translate_args("process-viewer-freed", &[("freed", &freed.to_string())])
 				} else {
 					i18n::translate("process-viewer-nothing-freed")
 				};
@@ -425,10 +409,9 @@ impl Viewer {
 			);
 			let cells = [
 				process.pid.to_string(),
-				self.cpu.get(&process.pid).map_or_else(
-					|| "–".to_owned(),
-					|value| percent(*value),
-				),
+				self.cpu
+					.get(&process.pid)
+					.map_or_else(|| "–".to_owned(), |value| percent(*value)),
 				mb(memory(process)),
 				process.threads.to_string(),
 			];
@@ -444,11 +427,8 @@ impl Viewer {
 				);
 			}
 			let _ = response.on_hover_text(self.tooltip(process));
-			ui.painter().hline(
-				row.x_range(),
-				row.bottom(),
-				Stroke::new(1.0, colors.border),
-			);
+			ui.painter()
+				.hline(row.x_range(), row.bottom(), Stroke::new(1.0, colors.border));
 		}
 	}
 
@@ -460,10 +440,7 @@ impl Viewer {
 			}
 			let indent = if index == 0 { 0.0 } else { 14.0 };
 			let name = self.describe(process, index == 0);
-			let name_rect = Rect::from_min_max(
-				row.min,
-				pos2(row.right() - 94.0, row.bottom()),
-			);
+			let name_rect = Rect::from_min_max(row.min, pos2(row.right() - 94.0, row.bottom()));
 			ui.painter_at(name_rect).text(
 				pos2(row.left() + 4.0 + indent, row.center().y - 8.0),
 				Align2::LEFT_CENTER,
@@ -498,19 +475,15 @@ impl Viewer {
 			ui.painter().text(
 				pos2(row.right() - 2.0, row.center().y + 9.0),
 				Align2::RIGHT_CENTER,
-				self.cpu.get(&process.pid).map_or_else(
-					|| "–".to_owned(),
-					|value| percent(*value),
-				),
+				self.cpu
+					.get(&process.pid)
+					.map_or_else(|| "–".to_owned(), |value| percent(*value)),
 				FontId::proportional(11.5),
 				colors.positive,
 			);
 			let _ = response.on_hover_text(self.tooltip(process));
-			ui.painter().hline(
-				row.x_range(),
-				row.bottom(),
-				Stroke::new(1.0, colors.border),
-			);
+			ui.painter()
+				.hline(row.x_range(), row.bottom(), Stroke::new(1.0, colors.border));
 		}
 	}
 
@@ -544,9 +517,7 @@ impl Viewer {
 /// A process's memory as the system's monitor counts it, or all of its pages in RAM where the
 /// platform does not separate them.
 fn memory(process: &ProcessInfo) -> u64 {
-	process
-		.private_working_set
-		.unwrap_or(process.working_set)
+	process.private_working_set.unwrap_or(process.working_set)
 }
 
 fn mb(bytes: u64) -> String {
@@ -645,8 +616,7 @@ fn graph(
 		.map(|(index, value)| {
 			pos2(
 				first + step * index as f32,
-				plot.bottom()
-					- (value / ceiling.max(0.001)).clamp(0.0, 1.0) * plot.height(),
+				plot.bottom() - (value / ceiling.max(0.001)).clamp(0.0, 1.0) * plot.height(),
 			)
 		})
 		.collect();

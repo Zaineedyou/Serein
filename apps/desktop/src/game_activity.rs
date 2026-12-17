@@ -231,9 +231,9 @@ async fn listen<A: Applications>(
 	service: &A,
 	registered: &Registered,
 ) -> Result<(), &'static str> {
-	let mut listener = platform::game_activity::Listener::bind().map_err(|_| {
-		"Game activity is unavailable. Close other Discord clients; Serein retries automatically."
-	})?;
+	let mut listener = platform::game_activity::Listener::bind().map_err(
+		|_| "Game activity is unavailable. Close other Discord clients; Serein retries automatically.",
+	)?;
 	// Browser and Electron clients speak the same RPC over localhost. Its absence is not fatal.
 	let web = bind_web().await;
 	let (send, mut receive) = mpsc::channel::<Update>(16);
@@ -1124,10 +1124,9 @@ mod tests {
 		let (send, mut receive) = mpsc::channel(16);
 		let (invites, _held) = mpsc::channel(4);
 		let service = Offline::default();
-		let worker =
-			tokio::spawn(
-				async move { serve_ipc(server, Some(&user()), send, 0, invites, &service).await },
-			);
+		let worker = tokio::spawn(async move {
+			serve_ipc(server, Some(&user()), send, 0, invites, &service).await
+		});
 		handshake(&mut game).await;
 		write_frame(
 			&mut game,
@@ -1349,10 +1348,9 @@ mod tests {
 			..Offline::default()
 		};
 		let started = service.started.clone();
-		let worker =
-			tokio::spawn(
-				async move { serve_ipc(server, Some(&user()), send, 0, invites, &service).await },
-			);
+		let worker = tokio::spawn(async move {
+			serve_ipc(server, Some(&user()), send, 0, invites, &service).await
+		});
 		write_frame(&mut game, 0, br#"{"v":1,"client_id":"7"}"#)
 			.await
 			.unwrap();

@@ -49,10 +49,10 @@ mod extensions_ui;
 mod interface_tweaks;
 mod interface_ui;
 mod new_message;
+mod process_viewer;
 pub mod proxy_auth;
 mod rich_presence;
 mod start_screen;
-mod process_viewer;
 mod theme_editor;
 pub use start_screen::{DecodedStartScreen, StartScreenView};
 mod thread_create;
@@ -3312,7 +3312,9 @@ impl MessagingUi {
 																	self.own_presence
 																		.custom_status
 																		.clone()
-																} else if let Some(game) = self.own_game.as_deref() {
+																} else if let Some(game) =
+																	self.own_game.as_deref()
+																{
 																	game.to_owned()
 																} else if state.demo {
 																	language.text("offline-preview")

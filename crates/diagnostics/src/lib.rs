@@ -1023,7 +1023,7 @@ mod linux_processes {
 		let handles = std::fs::read_dir(dir.join("fd"))
 			.map(|entries| entries.flatten().count())
 			.unwrap_or(0)
-			.min(usize::from(u32::MAX)) as u32;
+			.min(u32::MAX as usize) as u32;
 		let name = std::fs::read_to_string(dir.join("comm"))
 			.map(|name| name.trim().to_owned())
 			.ok()
@@ -1094,7 +1094,8 @@ mod linux_processes {
 
 		#[test]
 		fn stat_and_status_parse_names_with_parentheses_and_memory_units() {
-			let stat = "4242 (Web Kit) helper) S 17 1 1 0 -1 4194304 100 0 0 0 25 5 0 0 20 0 7 0 10 0 0 0";
+			let stat =
+				"4242 (Web Kit) helper) S 17 1 1 0 -1 4194304 100 0 0 0 25 5 0 0 20 0 7 0 10 0 0 0";
 			let parsed = parse_stat(stat).unwrap();
 			assert_eq!(parsed.comm, "Web Kit) helper");
 			assert_eq!(parsed.parent, 17);
