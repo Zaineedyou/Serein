@@ -671,7 +671,10 @@ mod tests {
 			assert_eq!(ready.as_object().unwrap().get("nonce"), Some(&Value::Null));
 			let waiting: Value = serde_json::from_slice(&ready_waiting()).unwrap();
 			assert!(waiting["data"]["user"].is_null());
-			assert_eq!(waiting.as_object().unwrap().get("nonce"), Some(&Value::Null));
+			assert_eq!(
+				waiting.as_object().unwrap().get("nonce"),
+				Some(&Value::Null)
+			);
 			let millis = decode_command(&command(
 				json!({"timestamps":{"start":1_700_000_000_000_u64}}),
 			))

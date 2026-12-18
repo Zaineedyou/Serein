@@ -1338,7 +1338,10 @@ mod tests {
 			assets.large_url.as_deref(),
 			Some("https://music.youtube.com/watch?v=v1")
 		);
-		assert_eq!(assets.small_url.as_deref(), Some("https://example.com/album"));
+		assert_eq!(
+			assets.small_url.as_deref(),
+			Some("https://example.com/album")
+		);
 		drop(game);
 		timeout(Duration::from_secs(2), worker)
 			.await

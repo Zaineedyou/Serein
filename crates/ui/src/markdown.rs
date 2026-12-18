@@ -918,10 +918,7 @@ fn is_block_line(line: &str) -> bool {
 	{
 		return true;
 	}
-	let digits = body
-		.chars()
-		.take_while(|c| c.is_ascii_digit())
-		.count();
+	let digits = body.chars().take_while(|c| c.is_ascii_digit()).count();
 	if digits > 0 {
 		let rest = &body[digits..];
 		if matches!(rest, "." | ")") || rest.starts_with(". ") || rest.starts_with(") ") {
@@ -1073,12 +1070,7 @@ fn preserve_formatted_blank_lines(input: &str) -> (std::borrow::Cow<'_, str>, bo
 			if indent <= 3 {
 				let body = &line[indent..];
 				let run_len = body.chars().take_while(|c| *c == ch).count();
-				if run_len >= len
-					&& body
-						.chars()
-						.skip(run_len)
-						.all(|c| c == ' ' || c == '\t')
-				{
+				if run_len >= len && body.chars().skip(run_len).all(|c| c == ' ' || c == '\t') {
 					fence = None;
 				}
 			}
