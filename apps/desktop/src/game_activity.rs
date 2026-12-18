@@ -153,10 +153,12 @@ pub async fn run(
 	loop {
 		let listener = listen(
 			&enabled,
-			&detected_send,
-			&detected_report_send,
-			&invites,
-			&ctx,
+			ListenOutputs {
+				activity: &detected_send,
+				report: &detected_report_send,
+				invites: &invites,
+				ctx: &ctx,
+			},
 			&user,
 			&service,
 			registered,
@@ -221,16 +223,26 @@ impl Drop for Abort {
 	}
 }
 
+struct ListenOutputs<'a> {
+	activity: &'a watch::Sender<Option<Activity>>,
+	report: &'a watch::Sender<Detection>,
+	invites: &'a watch::Sender<Option<(u64, String)>>,
+	ctx: &'a egui::Context,
+}
+
 async fn listen<A: Applications>(
 	enabled: &watch::Receiver<bool>,
-	activity: &watch::Sender<Option<Activity>>,
-	report: &watch::Sender<Detection>,
-	invites: &watch::Sender<Option<(u64, String)>>,
-	ctx: &egui::Context,
+	outputs: ListenOutputs<'_>,
 	user: &watch::Receiver<Option<User>>,
 	service: &A,
 	registered: &Registered,
 ) -> Result<(), &'static str> {
+	let ListenOutputs {
+		activity,
+		report,
+		invites,
+		ctx,
+	} = outputs;
 	let mut listener = platform::game_activity::Listener::bind().map_err(
 		|_| "Game activity is unavailable. Close other Discord clients; Serein retries automatically.",
 	)?;
@@ -474,6 +486,7 @@ impl<'a, A: Applications> Session<'a, A> {
 		value.validate().ok()?;
 		Some(value)
 	}
+	#[cfg(test)]
 	async fn activity(&mut self, fields: rpc::ActivityFields) -> Result<Activity, &'static str> {
 		if self.metadata.is_none() {
 			self.metadata = Some(self.service.metadata(self.application).await?);
@@ -518,14 +531,6 @@ impl<'a, A: Applications> Session<'a, A> {
 				Some(key) => self.key(&key).await,
 				None => None,
 			};
-		}
-		if assets.large_image.is_none() {
-			assets.large_text = None;
-			assets.large_url = None;
-		}
-		if assets.small_image.is_none() {
-			assets.small_text = None;
-			assets.small_url = None;
 		}
 		assets
 	}
@@ -1200,7 +1205,8 @@ mod tests {
 			Some("mp:external/synthetic-hash-01/https/example.com/cover.png")
 		);
 		assert_eq!(assets.large_text.as_deref(), Some("Cover"));
-		assert!(assets.small_image.is_none() && assets.small_text.is_none());
+		assert_eq!(assets.small_text.as_deref(), Some("Rank"));
+		assert!(assets.small_image.is_none());
 		assert_eq!(service.proxy_calls.load(Ordering::SeqCst), 1);
 		assert_eq!(service.asset_calls.load(Ordering::SeqCst), 1);
 		// Repeating the same activity reuses both lookups instead of asking Discord again.
@@ -1259,6 +1265,86 @@ mod tests {
 				.unwrap();
 			assert_eq!(assets.large_image.as_deref(), expected, "for {key}");
 		}
+	}
+
+	#[tokio::test]
+	async fn bitchord_activity_keeps_title_links_artwork_and_buttons_over_ipc() {
+		let (mut game, server) = tokio::io::duplex(32 * 1024);
+		let (send, mut receive) = mpsc::channel(16);
+		let (invites, _held) = mpsc::channel(4);
+		let service = Offline::default();
+		service.proxied.lock().unwrap().extend([
+			(
+				"https://example.com/cover.png".into(),
+				"mp:external/hash-01/https/example.com/cover.png".into(),
+			),
+			(
+				"https://example.com/small.png".into(),
+				"mp:external/hash-02/https/example.com/small.png".into(),
+			),
+		]);
+		let worker = tokio::spawn(async move {
+			serve_ipc(server, Some(&user()), send, 0, invites, &service).await
+		});
+		handshake(&mut game).await;
+		write_frame(
+			&mut game,
+			1,
+			br#"{"cmd":"SET_ACTIVITY","nonce":"bitchord","args":{"pid":123,"activity":{"name":"Believer on Apple Music","type":2,"status_display_type":1,"details":"Believer","details_url":"https://music.youtube.com/watch?v=v1","state":"Imagine Dragons","state_url":"https://music.youtube.com/channel/UC1","timestamps":{"start":1700000000000,"end":1700000200000},"assets":{"large_image":"https://example.com/cover.png","large_text":"Evolve","large_url":"https://music.youtube.com/watch?v=v1","small_image":"https://example.com/small.png","small_text":"Hi-Res Lossless","small_url":"https://example.com/album"},"buttons":[{"label":"Listen on YouTube Music","url":"https://music.youtube.com/watch?v=v1"},{"label":"Open BitChord","url":"https://bitchord.example/"}]}}}"#,
+		)
+		.await
+		.unwrap();
+		let ack = read_frame(&mut game).await.unwrap();
+		assert!(String::from_utf8(ack.1).unwrap().contains("bitchord"));
+		let value = receive.recv().await.unwrap().1.unwrap();
+		assert_eq!(value.name, "Believer on Apple Music");
+		assert_eq!(value.application_id, model::Id(7));
+		assert_eq!(value.kind, 2);
+		assert_eq!(value.status_display_type, Some(1));
+		assert_eq!(
+			value.extra.details_url.as_deref(),
+			Some("https://music.youtube.com/watch?v=v1")
+		);
+		assert_eq!(
+			value.extra.state_url.as_deref(),
+			Some("https://music.youtube.com/channel/UC1")
+		);
+		assert_eq!(
+			value.extra.buttons,
+			vec![
+				"Listen on YouTube Music".to_owned(),
+				"Open BitChord".to_owned()
+			]
+		);
+		assert_eq!(
+			value.extra.metadata.unwrap().button_urls,
+			vec![
+				"https://music.youtube.com/watch?v=v1".to_owned(),
+				"https://bitchord.example/".to_owned()
+			]
+		);
+		let assets = value.assets.unwrap();
+		assert_eq!(
+			assets.large_image.as_deref(),
+			Some("mp:external/hash-01/https/example.com/cover.png")
+		);
+		assert_eq!(
+			assets.small_image.as_deref(),
+			Some("mp:external/hash-02/https/example.com/small.png")
+		);
+		assert_eq!(assets.large_text.as_deref(), Some("Evolve"));
+		assert_eq!(assets.small_text.as_deref(), Some("Hi-Res Lossless"));
+		assert_eq!(
+			assets.large_url.as_deref(),
+			Some("https://music.youtube.com/watch?v=v1")
+		);
+		assert_eq!(assets.small_url.as_deref(), Some("https://example.com/album"));
+		drop(game);
+		timeout(Duration::from_secs(2), worker)
+			.await
+			.unwrap()
+			.unwrap()
+			.unwrap();
 	}
 
 	#[tokio::test]

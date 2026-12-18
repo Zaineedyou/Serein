@@ -35,7 +35,8 @@ pub struct Activity {
 	pub status_display_type: Option<u8>,
 }
 
-/// Additional user-authored fields; local game IPC retains its existing restricted surface.
+/// Extra gateway fields. Custom presence can set all of them; local RPC supplies the
+/// links and object-form buttons it accepts, while stream URLs and party stay custom-only.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ActivityExtra {
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -77,14 +78,26 @@ pub struct ActivityFields {
 	/// and Competing fall back to Playing instead of failing the activity.
 	#[serde(default, rename = "type", deserialize_with = "activity_kind")]
 	pub kind: u8,
+	/// A game's own title overrides the registered application name like Discord's client;
+	/// an invalid override falls back to that name rather than refusing the activity.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub name: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub details: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	pub details_url: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub state: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub state_url: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub timestamps: Option<Timestamps>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub assets: Option<Assets>,
+	/// Discord's RPC shape: `[{"label": "...", "url": "..."}]`. Kept as received for
+	/// acknowledgement and converted to gateway labels + metadata only when valid.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub buttons: Option<Value>,
 	/// Accepted as Discord's own client does; an unknown value is dropped, not refused.
 	#[serde(
 		default,
@@ -233,10 +246,50 @@ fn validate_fields(
 	Ok(())
 }
 
+/// Object-form buttons become the labels and URL metadata Discord's gateway publishes.
+/// Malformed or out-of-range pairs are left out instead of refusing the whole activity.
+fn activity_buttons(buttons: Option<&Value>) -> (Vec<String>, Option<ButtonMetadata>) {
+	let mut labels = Vec::new();
+	let mut urls = Vec::new();
+	for button in buttons.and_then(Value::as_array).into_iter().flatten() {
+		if labels.len() == 2 {
+			break;
+		}
+		let (Some(label), Some(url)) = (
+			button.get("label").and_then(Value::as_str),
+			button.get("url").and_then(Value::as_str),
+		) else {
+			continue;
+		};
+		if label.trim().is_empty() || !text_valid(label, 32) || !valid_link(url) {
+			continue;
+		}
+		labels.push(label.to_owned());
+		urls.push(url.to_owned());
+	}
+	let metadata = (!labels.is_empty()).then(|| ButtonMetadata { button_urls: urls });
+	(labels, metadata)
+}
+
 impl ActivityFields {
-	pub fn into_activity(self, application_id: Id, name: String) -> Result<Activity, DecodeError> {
+	pub fn into_activity(
+		self,
+		application_id: Id,
+		registered_name: String,
+	) -> Result<Activity, DecodeError> {
+		let (buttons, metadata) = activity_buttons(self.buttons.as_ref());
+		let name = self
+			.name
+			.filter(|name| !name.trim().is_empty() && text_valid(name, 128))
+			.unwrap_or(registered_name);
 		let mut activity = Activity {
-			extra: ActivityExtra::default(),
+			extra: ActivityExtra {
+				details_url: self.details_url,
+				state_url: self.state_url,
+				buttons,
+				metadata,
+				..Default::default()
+			},
 			name,
 			application_id,
 			kind: self.kind,
@@ -453,7 +506,7 @@ fn ready_with_user(user: Option<(Id, &str)>) -> Vec<u8> {
 	json!({"cmd":"DISPATCH","evt":"READY","data":{
 		"v":1,"config":{"cdn_host":"cdn.discordapp.com","api_endpoint":"//discord.com/api","environment":"production"},
 		"user":user
-	}}).to_string().into_bytes()
+	},"nonce":Value::Null}).to_string().into_bytes()
 }
 
 /// Acknowledges local acceptance, not confirmation of publication by Discord.
@@ -564,10 +617,7 @@ mod tests {
 					.unwrap_or(Value::Null),
 				published
 			);
-			assert!(
-				wire.get("details_url").is_none(),
-				"game-provided URLs stay omitted"
-			);
+			assert_eq!(wire["details_url"], json!("https://example.com/track"));
 		}
 	}
 
@@ -582,18 +632,23 @@ mod tests {
 			let decoded = decode_command(&bytes).unwrap();
 			let ack = String::from_utf8(acknowledge(&decoded)).unwrap();
 			assert!(ack.contains("synthetic-1"));
-			assert!(!ack.contains("secret") && !ack.contains("buttons"));
+			assert!(!ack.contains("secret"));
 			let activity = decoded
 				.activity
 				.unwrap()
 				.into_activity(Id(42), "Public app name".into())
 				.unwrap();
 			let output = serde_json::to_value(activity).unwrap();
-			assert_eq!(output["name"], "Public app name");
+			assert_eq!(output["name"], "Spoofed name");
 			assert_eq!(output["application_id"], "42");
 			assert_eq!(output["details"], "Ranked match");
 			assert_eq!(output["timestamps"]["start"], 1_700_000_000_000_u64);
 			assert_eq!(output["assets"]["large_image"], "map_key");
+			assert_eq!(output["buttons"], json!(["Join"]));
+			assert_eq!(
+				output["metadata"]["button_urls"],
+				json!(["https://example.com"])
+			);
 			assert!(
 				decode_command(&command(Value::Null))
 					.unwrap()
@@ -613,6 +668,10 @@ mod tests {
 			let ready: Value = serde_json::from_slice(&ready(Id(42), "Synthetic player")).unwrap();
 			assert_eq!(ready["evt"], "READY");
 			assert_eq!(ready["data"]["v"], 1);
+			assert_eq!(ready.as_object().unwrap().get("nonce"), Some(&Value::Null));
+			let waiting: Value = serde_json::from_slice(&ready_waiting()).unwrap();
+			assert!(waiting["data"]["user"].is_null());
+			assert_eq!(waiting.as_object().unwrap().get("nonce"), Some(&Value::Null));
 			let millis = decode_command(&command(
 				json!({"timestamps":{"start":1_700_000_000_000_u64}}),
 			))
@@ -743,5 +802,150 @@ mod tests {
 				assert!(decode_command(payload.to_string().as_bytes()).is_err());
 			}
 		}
+	}
+
+	#[test]
+	fn bitchord_and_mochy_payloads_keep_title_links_artwork_and_buttons() {
+		let bitchord = json!({
+			"name": "Believer on Apple Music",
+			"type": 2,
+			"status_display_type": 1,
+			"details": "Believer",
+			"details_url": "https://music.youtube.com/watch?v=v1",
+			"state": "Imagine Dragons",
+			"state_url": "https://music.youtube.com/channel/UC1",
+			"timestamps": {"start": 1_700_000_000_000_i64, "end": 1_700_000_200_000_i64},
+			"assets": {
+				"large_image": "https://example.com/cover.png",
+				"large_text": "Evolve",
+				"large_url": "https://music.youtube.com/watch?v=v1",
+				"small_image": "mp:external/hash-01/https/example.com/small.png",
+				"small_text": "Hi-Res Lossless",
+				"small_url": "https://example.com/album"
+			},
+			"secrets": {"join": "synthetic-private-secret"},
+			"buttons": [
+				{"label": "Listen on YouTube Music", "url": "https://music.youtube.com/watch?v=v1"},
+				{"label": "Open BitChord", "url": "https://bitchord.example/"},
+				{"label": "Third", "url": "https://example.com/third"}
+			]
+		});
+		let decoded = decode_command(&command(bitchord)).unwrap();
+		let ack = String::from_utf8(acknowledge(&decoded)).unwrap();
+		assert!(ack.contains("Listen on YouTube Music"));
+		assert!(!ack.contains("private-secret"));
+		let activity = decoded
+			.activity
+			.unwrap()
+			.into_activity(Id(42), "Apple Music".into())
+			.unwrap();
+		let wire = serde_json::to_value(&activity).unwrap();
+		assert_eq!(wire["name"], "Believer on Apple Music");
+		assert_eq!(wire["application_id"], "42");
+		assert_eq!(wire["type"], 2);
+		assert_eq!(wire["details_url"], "https://music.youtube.com/watch?v=v1");
+		assert_eq!(wire["state_url"], "https://music.youtube.com/channel/UC1");
+		assert_eq!(wire["status_display_type"], 1);
+		assert_eq!(wire["timestamps"]["start"], 1_700_000_000_000_i64);
+		assert_eq!(wire["timestamps"]["end"], 1_700_000_200_000_i64);
+		assert_eq!(
+			wire["assets"]["large_url"],
+			"https://music.youtube.com/watch?v=v1"
+		);
+		assert_eq!(
+			wire["assets"]["small_image"],
+			"mp:external/hash-01/https/example.com/small.png"
+		);
+		assert_eq!(
+			wire["buttons"],
+			json!(["Listen on YouTube Music", "Open BitChord"])
+		);
+		assert_eq!(
+			wire["metadata"]["button_urls"],
+			json!([
+				"https://music.youtube.com/watch?v=v1",
+				"https://bitchord.example/"
+			])
+		);
+		assert!(wire.get("secrets").is_none());
+
+		let mochy = json!({
+			"type": 0,
+			"instance": false,
+			"details": "Track",
+			"state": "Artist",
+			"timestamps": {"start": 1_700_000_000_000_i64},
+			"assets": {
+				"large_image": "map",
+				"large_text": "Album",
+				"small_image": "https://example.com/art.png",
+				"small_text": "Playing"
+			},
+			"buttons": [{"label": "Listen", "url": "https://example.com/listen"}]
+		});
+		let activity = decode_command(&command(mochy))
+			.unwrap()
+			.activity
+			.unwrap()
+			.into_activity(Id(42), "Mochy".into())
+			.unwrap();
+		let wire = serde_json::to_value(&activity).unwrap();
+		assert_eq!(wire["name"], "Mochy");
+		assert_eq!(wire["type"], 0);
+		assert_eq!(wire["details"], "Track");
+		assert_eq!(wire["state"], "Artist");
+		assert_eq!(wire["assets"]["large_image"], "map");
+		assert_eq!(wire["assets"]["small_image"], "https://example.com/art.png");
+		assert_eq!(wire["buttons"], json!(["Listen"]));
+		assert_eq!(
+			wire["metadata"]["button_urls"],
+			json!(["https://example.com/listen"])
+		);
+	}
+
+	#[test]
+	fn activity_names_fall_back_and_bad_buttons_are_left_out() {
+		let long = "x".repeat(129);
+		for name in ["", "   ", "bad\nname", long.as_str()] {
+			let activity = decode_command(&command(json!({"name": name})))
+				.unwrap()
+				.activity
+				.unwrap()
+				.into_activity(Id(42), "Registered".into())
+				.unwrap();
+			assert_eq!(activity.name, "Registered", "for {name:?}");
+		}
+		let activity = decode_command(&command(json!({"name": "Custom title"})))
+			.unwrap()
+			.activity
+			.unwrap()
+			.into_activity(Id(42), "Registered".into())
+			.unwrap();
+		assert_eq!(activity.name, "Custom title");
+
+		let payload = command(json!({
+			"details": "Song",
+			"buttons": [
+				{"label": "", "url": "https://example.com/empty"},
+				{"label": "Bad URL", "url": "javascript:alert(1)"},
+				{"label": "Good", "url": "https://example.com/good"},
+				{"label": "x".repeat(33), "url": "https://example.com/long"},
+				"not an object"
+			]
+		}));
+		let malformed = decode_command(&payload).unwrap().activity.unwrap();
+		let activity = malformed.into_activity(Id(42), "Game".into()).unwrap();
+		let wire = serde_json::to_value(activity).unwrap();
+		assert_eq!(wire["buttons"], json!(["Good"]));
+		assert_eq!(
+			wire["metadata"]["button_urls"],
+			json!(["https://example.com/good"])
+		);
+		let payload = command(json!({"buttons": []}));
+		let fields = decode_command(&payload).unwrap().activity.unwrap();
+		let activity = fields.into_activity(Id(42), "Game".into()).unwrap();
+		let wire = serde_json::to_value(activity).unwrap();
+		assert!(wire.get("buttons").is_none());
+		assert!(wire.get("metadata").is_none());
 	}
 }

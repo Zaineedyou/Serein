@@ -55,7 +55,7 @@ pub async fn metadata(
 	let bytes = download(
 		client,
 		cooldown,
-		&format!("{}/applications/{id}/rpc", crate::api_base()),
+		&format!("{}/oauth2/applications/{id}/rpc", crate::api_base()),
 		MAX_METADATA,
 	)
 	.await?;

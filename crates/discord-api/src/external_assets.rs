@@ -12,6 +12,7 @@ pub const MAX_EXTERNAL_URL: usize = 1024;
 
 #[derive(Deserialize)]
 struct Resolved {
+	url: String,
 	external_asset_path: String,
 }
 
@@ -47,25 +48,36 @@ impl DiscordApi {
 				MAX_RESPONSE,
 			)
 			.await?;
-		decode(&bytes, urls.len()).ok_or(Failure::ProtocolAt(
+		decode(&bytes, urls).ok_or(Failure::ProtocolAt(
 			"Discord could not prepare the game's artwork",
 		))
 	}
 }
 
-fn decode(bytes: &[u8], expected: usize) -> Option<Vec<String>> {
+fn decode(bytes: &[u8], urls: &[String]) -> Option<Vec<String>> {
+	if bytes.len() > MAX_RESPONSE {
+		return None;
+	}
 	let resolved: Vec<Resolved> = serde_json::from_slice(bytes).ok()?;
-	(resolved.len() == expected).then_some(())?;
-	resolved
-		.into_iter()
-		.map(|item| {
-			let key = format!("mp:{}", item.external_asset_path);
-			// The path is rendered as a media-proxy URL, so reuse the presence image checks.
-			(key.len() <= MAX_ASSET_KEY
-				&& model::ActivityImage::Proxy(item.external_asset_path).valid())
-			.then_some(key)
-		})
-		.collect()
+	if resolved.len() != urls.len() {
+		return None;
+	}
+	let mut paths = vec![None; urls.len()];
+	for item in resolved {
+		let index = urls.iter().position(|url| *url == item.url)?;
+		if paths[index].is_some() {
+			return None;
+		}
+		let key = format!("mp:{}", item.external_asset_path);
+		// The path is rendered as a media-proxy URL, so reuse the presence image checks.
+		if key.len() > MAX_ASSET_KEY
+			|| !model::ActivityImage::Proxy(item.external_asset_path).valid()
+		{
+			return None;
+		}
+		paths[index] = Some(key);
+	}
+	paths.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -89,13 +101,46 @@ mod tests {
 		assert!(external_image_url(&format!("https://e.com/{}", "x".repeat(2048))).is_none());
 		assert_eq!(
 			decode(
-				br#"[{"external_asset_path":"external/hash-01/https/example.com/art.png"}]"#,
-				1
+				br#"[{"url":"https://example.com/art.png","external_asset_path":"external/hash-01/https/example.com/art.png"}]"#,
+				&["https://example.com/art.png".to_owned()],
 			),
-			Some(vec!["mp:external/hash-01/https/example.com/art.png".into()])
+			Some(vec!["mp:external/hash-01/https/example.com/art.png".to_owned()])
 		);
-		assert!(decode(br#"[{"external_asset_path":"external/../secret"}]"#, 1).is_none());
-		assert!(decode(br#"[{"external_asset_path":"a"}]"#, 2).is_none());
-		assert!(decode(b"{}", 1).is_none());
+		assert_eq!(
+			decode(
+				br#"[{"url":"https://example.com/small.png","external_asset_path":"external/hash-02/https/example.com/small.png"},{"url":"https://example.com/large.png","external_asset_path":"external/hash-03/https/example.com/large.png"}]"#,
+				&[
+					"https://example.com/large.png".to_owned(),
+					"https://example.com/small.png".to_owned()
+				],
+			),
+			Some(vec![
+				"mp:external/hash-03/https/example.com/large.png".to_owned(),
+				"mp:external/hash-02/https/example.com/small.png".to_owned()
+			])
+		);
+		assert!(decode(
+			br#"[{"url":"https://example.com/other.png","external_asset_path":"external/hash-01/https/example.com/art.png"}]"#,
+			&["https://example.com/art.png".to_owned()]
+		)
+		.is_none());
+		assert!(
+			decode(
+				br#"[{"url":"https://example.com/art.png","external_asset_path":"external/../secret"}]"#,
+				&["https://example.com/art.png".to_owned()]
+			)
+			.is_none()
+		);
+		assert!(
+			decode(
+				br#"[{"url":"https://example.com/art.png","external_asset_path":"a"}]"#,
+				&[
+					"https://example.com/art.png".to_owned(),
+					"https://example.com/more.png".to_owned()
+				]
+			)
+			.is_none()
+		);
+		assert!(decode(b"{}", &[]).is_none());
 	}
 }
