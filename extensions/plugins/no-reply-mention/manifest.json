@@ -1,0 +1,20 @@
+{
+  "api_version": 1,
+  "id": "no-reply-mention",
+  "name": "NoReplyMention",
+  "version": "1.0.0",
+  "author": "Serein contributors",
+  "license": "MIT OR Apache-2.0",
+  "source": "https://github.com/Zaineedyou/Serein",
+  "kind": "plugin",
+  "capabilities": [
+    "interface_tweaks"
+  ],
+  "actions": [
+    {
+      "id": "activate",
+      "label": "Start replies without pinging",
+      "surface": "activation"
+    }
+  ]
+}

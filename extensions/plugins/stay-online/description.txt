@@ -1,0 +1,1 @@
+Never go idle or AFK while connected, however long the client is untouched.

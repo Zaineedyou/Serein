@@ -1,0 +1,1 @@
+Shows typing dots beside channels in the channel list while someone is typing in them.

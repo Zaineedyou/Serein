@@ -1,0 +1,20 @@
+{
+  "api_version": 1,
+  "id": "silent-message-toggle",
+  "name": "SilentMessageToggle",
+  "version": "1.0.0",
+  "author": "Serein contributors",
+  "license": "MIT OR Apache-2.0",
+  "source": "https://github.com/Zaineedyou/Serein",
+  "kind": "plugin",
+  "capabilities": [
+    "interface_tweaks"
+  ],
+  "actions": [
+    {
+      "id": "activate",
+      "label": "Send messages silently",
+      "surface": "activation"
+    }
+  ]
+}

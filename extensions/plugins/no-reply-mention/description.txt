@@ -1,0 +1,1 @@
+Replies start with the mention switch off, so they do not ping the author unless you turn it back on.

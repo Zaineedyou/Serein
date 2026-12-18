@@ -1,0 +1,1 @@
+Adds a clear NSFW badge next to age-restricted channels in the channel list.

@@ -59,6 +59,22 @@ pub enum InterfaceTweak {
 	/// Image context menus gain "Search image with" entries that open a reverse image search
 	/// for the image's public link in the browser.
 	ReverseImageSearch,
+	/// Links in messages open without the external-link confirmation; a truncated link still asks first.
+	AlwaysTrustLinks,
+	/// Starting a reply turns off its mention unless the reply bar's mention switch is turned back on.
+	NoReplyMention,
+	/// Messages you send are marked silent, like starting them with Discord's `@silent`: no notification sound or push.
+	SilentMessages,
+	/// The client does not go idle or AFK after inactivity while connected.
+	StayOnline,
+	/// Age-restricted channels show a clear NSFW badge in the channel list.
+	BetterNsfwTag,
+	/// Typing dots appear beside channels in the channel list while someone is typing in them.
+	TypingIndicator,
+	/// A Read All button under Home marks every server and direct message as read at once.
+	ReadAllNotifications,
+	/// A button in the user panel toggles sharing your game activity.
+	GameActivityToggle,
 }
 
 /// Activation or panel output that sets the plugin's interface tweaks, preserving `Output`

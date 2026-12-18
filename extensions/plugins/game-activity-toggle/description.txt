@@ -1,0 +1,1 @@
+Adds a button in the user panel to quickly toggle sharing your game activity.

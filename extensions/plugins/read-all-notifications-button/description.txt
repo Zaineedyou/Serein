@@ -1,0 +1,1 @@
+Adds a Read All button under Home that marks every server and direct message as read at once.

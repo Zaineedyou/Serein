@@ -13,6 +13,14 @@ members = [
 	"plugins/copy-emoji-markdown",
 	"plugins/anonymise-file-names",
 	"plugins/reverse-image-search",
+	"plugins/always-trust",
+	"plugins/no-reply-mention",
+	"plugins/silent-message-toggle",
+	"plugins/stay-online",
+	"plugins/better-nsfw-tag",
+	"plugins/typing-indicator",
+	"plugins/read-all-notifications-button",
+	"plugins/game-activity-toggle",
 ]
 resolver = "3"
 

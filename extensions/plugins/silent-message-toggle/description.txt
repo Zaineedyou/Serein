@@ -1,0 +1,1 @@
+Sends your messages silently with no notification sound or push, like starting them with @silent.

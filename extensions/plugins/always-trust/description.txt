@@ -1,0 +1,1 @@
+Opens links to other sites without the external-link confirmation. A link whose text was shortened still asks first.
