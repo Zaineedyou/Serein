@@ -35,6 +35,8 @@ use zeroize::Zeroizing;
 type Socket = WebSocketStream<wreq::Upgraded>;
 /// Time a sole member gives the roster announcement before waiting for a peer.
 const PEER_GRACE: Duration = Duration::from_millis(500);
+/// A gap between media ticks from which the call starts over instead of catching up.
+const STALL: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MediaSecurity {
@@ -581,7 +583,10 @@ async fn run_inner(
 	let mut stereo = [0.0f32; 1_920];
 	let mut soft_clip = SoftClip::new(Channels::Stereo);
 	let mut tick = tokio::time::interval(Duration::from_millis(20));
-	tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+	// A late wake-up (a game using every core) replays the missed ticks at once: queued
+	// microphone frames are still sent and the speech that arrived meanwhile is still
+	// played, a little late, instead of being skipped. Only a real stall starts over.
+	tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
 	let mut signal_window = Instant::now();
 	let mut signal_count = 0u16;
 	let mut capture_pacer = crate::capture::CapturePacer::default();
@@ -770,11 +775,17 @@ async fn run_inner(
 							   video.packetize(&encrypted,frame.timestamp,encryption.as_mut().ok_or("Missing camera transport key")?)?;
 						   }
 					   }
-					   // Preserve ordinary callback batches. Only a real stall (four packet
-					   // intervals) discards queued speech; mute/security gates always flush.
+					   // Preserve ordinary callback batches. Only a real stall (300 ms)
+					   // discards queued speech; mute/security gates always flush.
 					   // Ready can synchronously enqueue the first frame after a delayed tick.
 					   let resumed_capture = enabled && (!capture_enabled || capture_reset);
-					   let stalled = !resumed_capture && now.duration_since(capture_at) >= Duration::from_millis(80);
+					   let gap = now.duration_since(capture_at);
+					   // Up to `STALL` the missed ticks are replayed (the queues hold 48 frames);
+					   // beyond it the audio is too old to be worth the delay.
+					   let stalled = !resumed_capture && gap >= STALL;
+					   if enabled && !resumed_capture && stalled {
+						   tick.reset();
+					   }
 					   capture_at = now;
 					   capture_enabled = enabled;
 					   capture_reset = false;

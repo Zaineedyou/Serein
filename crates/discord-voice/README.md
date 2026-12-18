@@ -64,7 +64,7 @@ high-pass filter, in two 10 ms blocks per 20 ms mono frame. WebRTC suppression s
 this processor; optional RNNoise or DeepFilterNet follows it. Digital-only AGC, when
 enabled, follows denoising and is capped at 20 dB. Manual gain, the local input meter
 and optional sensitivity gating follow; Studio bypasses all DSP and sensitivity gating.
-The rendered-reference ring holds eight frames (30,720 PCM bytes / 160 ms), in
+The rendered-reference ring holds 48 frames (184,320 PCM bytes / 960 ms), in
 addition to existing input/output rings. A single worker owns the processor;
 its fixed mono/rate configuration bounds internal filter/render history. Full
 callback rings discard new frames and signal a worker reset/drain; no growing
@@ -84,9 +84,9 @@ revision after permission is granted.
 
 Outgoing capture is paced FIFO with one 20 ms lookahead frame. Callback batches
 are preserved during ordinary ticks; the previous drain-to-latest policy could
-drop valid speech. The channel stays capped at eight frames, plus one lookahead
-frame (34,560 PCM bytes combined). Mute/security gates and gaps of at least 80 ms
-between transport ticks flush it. `cargo run --locked -p discord-voice --example echo`
+drop valid speech. The channel stays capped at 48 frames, plus one lookahead
+frame (188,160 PCM bytes combined). Mute/security gates and gaps of at least
+300 ms between transport ticks flush it. `cargo run --locked -p discord-voice --example echo`
 checks batched capture continuity and gate/stall flushing alongside synthetic AEC.
 
 The desktop persists Voice Isolation, Studio and Custom profiles via the shared

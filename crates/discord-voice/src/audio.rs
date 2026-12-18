@@ -14,6 +14,17 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+pub use crate::capture::QUEUE;
+/// Speech starts playing once this many frames wait (80 ms): that standing depth absorbs
+/// scheduling jitter of the media and audio worker threads without audible gaps.
+const CUSHION: usize = 4;
+/// A short burst shorter than the cushion still starts after this long.
+const CUSHION_TIMEOUT: Duration = Duration::from_millis(80);
+/// Above this many waiting frames (240 ms), quiet frames are skipped to shed the delay a
+/// catch-up left behind; above `TRIM_ALWAYS` (480 ms) any frame is.
+const TRIM_QUIET: usize = 12;
+const TRIM_ALWAYS: usize = 24;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Devices {
 	pub input: Option<String>,
@@ -270,7 +281,7 @@ impl Audio {
 					if !worker_gate.ready.load(Ordering::Acquire) {
 						// An established stream can stay open across a brief MLS rekey.
 						// The callback gate silences it, and the generation flushes old PCM.
-						for _ in 0..8 {
+						for _ in 0..QUEUE {
 							if playback.try_recv().is_err() {
 								break;
 							}
@@ -433,7 +444,7 @@ impl Audio {
 						preview_gain.reset();
 						preview_limiter.reset();
 						active.input_gate = crate::activity::InputGate::default();
-						for _ in 0..8 {
+						for _ in 0..QUEUE {
 							let _ = active.input.pop();
 							let _ = active.reference.pop();
 						}
@@ -459,7 +470,7 @@ impl Audio {
 					}
 					drop(latest_processing);
 					let noise = processing.suppression != NoiseSuppression::Off;
-					for _ in 0..8 {
+					for _ in 0..QUEUE {
 						let Ok(frame) = active.reference.pop() else {
 							break;
 						};
@@ -473,7 +484,7 @@ impl Audio {
 							}
 						}
 					}
-					for _ in 0..8 {
+					for _ in 0..QUEUE {
 						let Ok(mut frame) = active.input.pop() else {
 							break;
 						};
@@ -518,7 +529,7 @@ impl Audio {
 							}
 						}
 					}
-					for _ in 0..8 {
+					for _ in 0..QUEUE {
 						let Ok(frame) = playback.try_recv() else {
 							break;
 						};
@@ -907,10 +918,10 @@ impl Streams {
 					*microphone_opened = true;
 					(Some(stream), read, id)
 				}
-				Err(_) => (None, rtrb::RingBuffer::new(8).1, None),
+				Err(_) => (None, rtrb::RingBuffer::new(QUEUE).1, None),
 			}
 		} else {
-			(None, rtrb::RingBuffer::new(8).1, None)
+			(None, rtrb::RingBuffer::new(QUEUE).1, None)
 		};
 		// Starting a Bluetooth microphone can switch the paired speaker to its call format.
 		let output = choose(&host, settings.output.as_deref(), false)?;
@@ -930,8 +941,8 @@ impl Streams {
 			}
 			config
 		};
-		let (output_write, output_read) = rtrb::RingBuffer::new(8);
-		let (reference_write, reference_read) = rtrb::RingBuffer::new(8);
+		let (output_write, output_read) = rtrb::RingBuffer::new(QUEUE);
+		let (reference_write, reference_read) = rtrb::RingBuffer::new(QUEUE);
 		let render = Playback::new(output_config.sample_rate(), output_read, reference_write);
 		let output_stream = match output_config.sample_format() {
 			cpal::SampleFormat::F32 => {
@@ -1027,7 +1038,7 @@ fn open_input_stream(
 		}
 		config
 	};
-	let (input_write, input_read) = rtrb::RingBuffer::new(8);
+	let (input_write, input_read) = rtrb::RingBuffer::new(QUEUE);
 	let capture = Capture::new(input_config.sample_rate(), input_write);
 	let stream = match input_config.sample_format() {
 		cpal::SampleFormat::F32 => {
@@ -1295,6 +1306,10 @@ struct Playback {
 	phase: f64,
 	step: f64,
 	rate: u32,
+	/// Speech is playing (the queue has not run dry since it started).
+	playing: bool,
+	/// When the current wait for the startup cushion began.
+	wait_since: Option<Instant>,
 }
 impl Playback {
 	#[cfg(test)]
@@ -1362,14 +1377,18 @@ impl Playback {
 			phase: 1.0,
 			step: 48_000.0 / f64::from(rate),
 			rate,
+			playing: false,
+			wait_since: None,
 		}
 	}
 	fn reset(&mut self) {
-		for _ in 0..8 {
+		for _ in 0..QUEUE {
 			if self.input.pop().is_err() {
 				break;
 			}
 		}
+		self.playing = false;
+		self.wait_since = None;
 		self.reference.reset();
 		self.frame.fill(0.0);
 		self.index = 960;
@@ -1377,46 +1396,96 @@ impl Playback {
 		self.next = 0.0;
 		self.phase = 1.0;
 	}
+	#[cfg(test)]
+	fn skip_cushion_wait(&mut self) {
+		self.wait_since = Some(Instant::now() - CUSHION_TIMEOUT);
+	}
+	/// The next queued frame with its stale/lead flags. Retired stream frames are dropped here
+	/// before they can reach playback or be recorded as played.
+	fn pop_playable(&mut self) -> Option<(crate::PlaybackFrame, bool, bool)> {
+		loop {
+			let Ok(frame) = self.input.pop() else {
+				return None;
+			};
+			let stale = !frame.mixed
+				&& frame
+					.presentation
+					.as_ref()
+					.is_some_and(|tag| !tag.is_current());
+			// The first millisecond may come from the previous frame's source; see `Lead`.
+			let lead_stale = match &frame.lead {
+				crate::presentation::Lead::Same => stale,
+				crate::presentation::Lead::Call => false,
+				crate::presentation::Lead::Stream(tag) => !tag.is_current(),
+			};
+			if stale && lead_stale {
+				self.gaps[1] += 1;
+				continue;
+			}
+			return Some((frame, stale, lead_stale));
+		}
+	}
+	/// The next 20 ms to play. An empty queue plays silence; speech waits until a four-frame
+	/// cushion (80 ms, or 80 ms of waiting for a short burst) is queued so late media/audio
+	/// ticks do not become gaps, and a queue left long by a catch-up sheds one frame at a
+	/// time instead of cutting a run of speech.
+	fn next_frame(&mut self, at: Option<Instant>) -> Frame {
+		let queued = self.input.slots();
+		if queued == 0 {
+			self.playing = false;
+			self.wait_since = None;
+			self.gaps[0] += 1;
+			return [0.0; 960];
+		}
+		if !self.playing {
+			if queued < CUSHION {
+				let since = *self.wait_since.get_or_insert_with(Instant::now);
+				if since.elapsed() < CUSHION_TIMEOUT {
+					self.gaps[0] += 1;
+					return [0.0; 960];
+				}
+			}
+			self.wait_since = None;
+			self.playing = true;
+		}
+		let Some((mut frame, mut stale, mut lead_stale)) = self.pop_playable() else {
+			self.playing = false;
+			self.wait_since = None;
+			self.gaps[0] += 1;
+			return [0.0; 960];
+		};
+		let waiting = self.input.slots();
+		let quiet = frame.samples.iter().all(|sample| sample.abs() < 0.004);
+		if (waiting >= TRIM_ALWAYS || (waiting >= TRIM_QUIET && quiet))
+			&& let Some((next, next_stale, next_lead_stale)) = self.pop_playable()
+		{
+			frame = next;
+			stale = next_stale;
+			lead_stale = next_lead_stale;
+		}
+		if let Some(at) = at {
+			for tag in [
+				frame.presentation.as_ref(),
+				frame.second_presentation.as_ref(),
+			]
+			.into_iter()
+			.flatten()
+			{
+				tag.played(at);
+			}
+		}
+		let mut samples = frame.samples;
+		let block = crate::limiter::BLOCK;
+		if stale {
+			samples[block..].fill(0.0);
+		} else if lead_stale {
+			samples[..block].fill(0.0);
+		}
+		samples
+	}
 	fn pull(&mut self, at: Option<Instant>) -> f32 {
 		if self.index == 960 {
-			self.frame = [0.0; 960];
-			for _ in 0..8 {
-				let Ok(frame) = self.input.pop() else {
-					self.gaps[0] += 1;
-					break;
-				};
-				let stale = !frame.mixed
-					&& frame
-						.presentation
-						.as_ref()
-						.is_some_and(|tag| !tag.is_current());
-				// The first millisecond may come from the previous frame's source; see `Lead`.
-				let lead_stale = match &frame.lead {
-					crate::presentation::Lead::Same => stale,
-					crate::presentation::Lead::Call => false,
-					crate::presentation::Lead::Stream(tag) => !tag.is_current(),
-				};
-				if stale && lead_stale {
-					self.gaps[1] += 1;
-					continue;
-				}
-				if let Some(at) = at {
-					for tag in [frame.presentation, frame.second_presentation]
-						.into_iter()
-						.flatten()
-					{
-						tag.played(at);
-					}
-				}
-				self.frame = frame.samples;
-				let block = crate::limiter::BLOCK;
-				if stale {
-					self.frame[block..].fill(0.0);
-				} else if lead_stale {
-					self.frame[..block].fill(0.0);
-				}
-				break;
-			}
+			self.frame = self.next_frame(at);
 			self.index = 0;
 		}
 		let value = self.frame[self.index];
@@ -1866,7 +1935,9 @@ mod tests {
 					expected
 				);
 				let (mut send, receive) = rtrb::RingBuffer::new(8);
-				send.push([sample; 960].into()).unwrap();
+				for _ in 0..CUSHION {
+					send.push([sample; 960].into()).unwrap();
+				}
 				let mut playback = Playback::new(48_000, receive, rtrb::RingBuffer::new(8).0);
 				let mut rendered = [0.0_f32; 1920];
 				playback.render(&mut rendered, 2, &audio.gate);
@@ -1881,7 +1952,9 @@ mod tests {
 			capture.process(&[invalid; 961], 1, &audio.gate);
 			assert_eq!(receive.pop().unwrap(), [0.0; 960]);
 			let (mut send, receive) = rtrb::RingBuffer::new(8);
-			send.push([invalid; 960].into()).unwrap();
+			for _ in 0..CUSHION {
+				send.push([invalid; 960].into()).unwrap();
+			}
 			let mut playback = Playback::new(48_000, receive, rtrb::RingBuffer::new(8).0);
 			let mut rendered = [1.0_f32; 960];
 			playback.render(&mut rendered, 1, &audio.gate);
@@ -1913,7 +1986,9 @@ mod tests {
 
 		// The same callback state observes new controls; no stream needs recreation.
 		playback.reset();
-		playback_send.push([0.25; 960].into()).unwrap();
+		for _ in 0..CUSHION {
+			playback_send.push([0.25; 960].into()).unwrap();
+		}
 		playback.render(&mut rendered, 1, &audio.gate);
 		assert_eq!(rendered, [0.0, 0.25]);
 		audio.set_gain(200, 0);
@@ -2153,6 +2228,7 @@ mod tests {
 		let (mut send, receive) = rtrb::RingBuffer::new(8);
 		send.push(frame).unwrap();
 		let mut playback = Playback::new(48_000, receive, rtrb::RingBuffer::new(8).0);
+		playback.skip_cushion_wait();
 		let played_at = now + Duration::from_millis(70);
 		assert_eq!(playback.pull(Some(played_at)), 0.875);
 		for clock in [first, second] {
@@ -2183,6 +2259,7 @@ mod tests {
 		send.push(stale).unwrap();
 		send.push(call).unwrap();
 		let mut playback = Playback::new(48_000, receive, rtrb::RingBuffer::new(8).0);
+		playback.skip_cushion_wait();
 		for _ in 0..960 {
 			assert_eq!(playback.pull(Some(now)), 0.5);
 		}
@@ -2244,6 +2321,7 @@ mod tests {
 		})
 		.unwrap();
 		let mut playback = Playback::new(44_100, receive, rtrb::RingBuffer::new(8).0);
+		playback.skip_cushion_wait();
 		let mut output = [0.0f32; 1764];
 		playback.render_at(&mut output, 2, &audio.gate, now + Duration::from_millis(73));
 		assert!(output.iter().any(|sample| *sample > 0.1));
@@ -2269,5 +2347,39 @@ mod tests {
 			clock.stamp(now).deadline(now + Duration::from_millis(94)),
 			now
 		);
+	}
+	#[test]
+	fn speech_waits_for_a_cushion_and_a_long_queue_is_trimmed_in_pauses() {
+		let (mut send, receive) = rtrb::RingBuffer::new(QUEUE);
+		let mut playback = Playback::new(48_000, receive, rtrb::RingBuffer::new(QUEUE).0);
+		// Fewer than a cushion of frames waits (the tail of speech is kept).
+		for _ in 1..CUSHION {
+			send.push([0.5; 960].into()).unwrap();
+		}
+		assert_eq!(playback.next_frame(None), [0.0; 960]);
+		// Reaching the cushion starts playout with that standing depth.
+		send.push([0.5; 960].into()).unwrap();
+		for _ in 0..CUSHION {
+			assert_eq!(playback.next_frame(None), [0.5; 960]);
+		}
+		assert_eq!(playback.next_frame(None), [0.0; 960]);
+		// A catch-up burst within the trim depth all plays, in order.
+		for value in [0.5, 0.5, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5] {
+			send.push([value; 960].into()).unwrap();
+		}
+		let mut played = Vec::new();
+		for _ in 0..CUSHION {
+			played.push(playback.next_frame(None)[0]);
+		}
+		assert_eq!(played, [0.5, 0.5, 0.0, 0.0]);
+		// Far too long a queue drops one frame at a time, not a run of speech.
+		for _ in CUSHION..10 {
+			playback.next_frame(None);
+		}
+		for _ in 0..QUEUE {
+			send.push([0.5; 960].into()).unwrap();
+		}
+		playback.next_frame(None);
+		assert_eq!(playback.input.slots(), QUEUE - 2);
 	}
 }
