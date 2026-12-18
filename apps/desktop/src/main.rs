@@ -6929,7 +6929,7 @@ impl eframe::App for Desktop {
 				&& !in_call
 				&& !self
 					.messaging
-					.interface_tweak_on(extensions::InterfaceTweak::StayOnline))
+					.interface_tweak_on(::extensions::InterfaceTweak::StayOnline))
 			.then(|| Duration::from_secs(self.messaging.idle_timeout().into()));
 			connection
 				.auto_idle
