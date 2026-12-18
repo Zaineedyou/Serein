@@ -857,6 +857,296 @@ fn normalize_fences(input: &str) -> std::borrow::Cow<'_, str> {
 	}
 }
 
+/// Invisible character standing in for a blank line inside open Discord formatting.
+const BLANK_LINE_MARKER: char = '\u{e000}';
+
+struct SourceLine<'a> {
+	text: &'a str,
+	start: usize,
+	end: usize,
+	blank: bool,
+}
+
+fn fence_open(line: &str) -> Option<(char, usize)> {
+	let line = line.strip_suffix('\r').unwrap_or(line);
+	let indent = line.len() - line.trim_start_matches(' ').len();
+	if indent > 3 {
+		return None;
+	}
+	let body = &line[indent..];
+	let ch = body.chars().next()?;
+	if ch != '`' && ch != '~' {
+		return None;
+	}
+	let len = body.chars().take_while(|c| *c == ch).count();
+	if len < 3 || (ch == '`' && body.chars().skip(len).any(|c| c == '`')) {
+		return None;
+	}
+	Some((ch, len))
+}
+
+/// Lines that start a block in Discord (or CommonMark) always end inline formatting, as in
+/// Altair's paragraph flush. Plain lines, including blank ones, stay in one run so a span
+/// can be paired across a blank line.
+fn is_block_line(line: &str) -> bool {
+	if line.trim().is_empty() {
+		return false;
+	}
+	let line = line.strip_suffix('\r').unwrap_or(line);
+	let indent = line.len() - line.trim_start_matches(' ').len();
+	if indent > 3 {
+		return false;
+	}
+	let body = &line[indent..];
+	if body == "-#" || body.starts_with("-# ") {
+		return true;
+	}
+	let heading = body.chars().take_while(|c| *c == '#').count();
+	if (1..=6).contains(&heading) {
+		let rest = &body[heading..];
+		if rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t') {
+			return true;
+		}
+	}
+	if body.starts_with('>') {
+		return true;
+	}
+	if matches!(body, "-" | "+" | "*")
+		|| body.starts_with("- ")
+		|| body.starts_with("+ ")
+		|| body.starts_with("* ")
+	{
+		return true;
+	}
+	let digits = body
+		.chars()
+		.take_while(|c| c.is_ascii_digit())
+		.count();
+	if digits > 0 {
+		let rest = &body[digits..];
+		if matches!(rest, "." | ")") || rest.starts_with(". ") || rest.starts_with(") ") {
+			return true;
+		}
+	}
+	let mut marker = None;
+	let mut count = 0;
+	for ch in body.chars() {
+		if ch == ' ' || ch == '\t' {
+			continue;
+		}
+		if !matches!(ch, '-' | '*' | '_') || marker.is_some_and(|m| m != ch) {
+			return false;
+		}
+		marker = Some(ch);
+		count += 1;
+	}
+	marker.is_some() && count >= 3
+}
+
+/// Mark blank lines that lie between an opening inline style and its matching close.
+fn scan_formatted_run(lines: &[SourceLine], run: &[usize], marked: &mut [bool]) -> bool {
+	let mut open: Vec<(char, usize, usize)> = Vec::new();
+	let mut code: Option<usize> = None;
+	let mut changed = false;
+	for &line_index in run {
+		let Some(line) = lines.get(line_index) else {
+			continue;
+		};
+		if line.blank {
+			continue;
+		}
+		let chars: Vec<char> = line.text.chars().collect();
+		let mut i = 0;
+		while i < chars.len() {
+			let ch = chars[i];
+			if code.is_none() && ch == '\\' {
+				if i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
+					i += 2;
+				} else {
+					i += 1;
+				}
+				continue;
+			}
+			if ch == '`' {
+				let mut end = i + 1;
+				while end < chars.len() && chars[end] == '`' {
+					end += 1;
+				}
+				let len = end - i;
+				if code == Some(len) {
+					code = None;
+				} else if code.is_none() {
+					code = Some(len);
+				}
+				i = end;
+				continue;
+			}
+			if code.is_some() {
+				i += 1;
+				continue;
+			}
+			if matches!(ch, '*' | '_' | '~' | '|') {
+				let mut end = i + 1;
+				while end < chars.len() && chars[end] == ch {
+					end += 1;
+				}
+				let len = end - i;
+				if matches!(ch, '~' | '|') && len != 2 {
+					i = end;
+					continue;
+				}
+				let prev = if i > 0 { chars[i - 1] } else { '\n' };
+				let next = chars.get(end).copied().unwrap_or('\n');
+				let intraword = ch == '_' && prev.is_alphanumeric() && next.is_alphanumeric();
+				let can_open = !next.is_whitespace() && !intraword;
+				let can_close = !prev.is_whitespace() && !intraword;
+				if let Some(position) = open
+					.iter()
+					.rposition(|(opened, width, _)| *opened == ch && *width == len)
+				{
+					if can_close {
+						let (_, _, open_line) = open.remove(position);
+						for (index, candidate) in lines
+							.iter()
+							.enumerate()
+							.take(line_index)
+							.skip(open_line + 1)
+						{
+							if candidate.blank && !marked[index] {
+								marked[index] = true;
+								changed = true;
+							}
+						}
+					}
+				} else if can_open {
+					open.push((ch, len, line_index));
+				}
+				i = end;
+				continue;
+			}
+			i += 1;
+		}
+	}
+	changed
+}
+
+/// Discord's inline formatting stays open across blank lines inside a message or bio
+/// (`**first\n\nsecond**`), while CommonMark ends the paragraph at each blank line. Replace
+/// only those blank lines with an invisible marker line so pulldown-cmark keeps the whole
+/// span in one paragraph; the parsing pass strips the marker and the soft breaks around it
+/// still render every original newline. Blank lines outside open formatting stay untouched.
+///
+/// Returns whether markers were inserted. Original markers in the source are doubled while
+/// describing the transformed input and collapsed back to themselves after parsing.
+fn preserve_formatted_blank_lines(input: &str) -> (std::borrow::Cow<'_, str>, bool) {
+	if !input.contains('\n') {
+		return (std::borrow::Cow::Borrowed(input), false);
+	}
+	let mut lines = Vec::new();
+	let mut start = 0;
+	loop {
+		let end = input[start..].find('\n').map_or(input.len(), |n| start + n);
+		let text = &input[start..end];
+		lines.push(SourceLine {
+			text,
+			start,
+			end,
+			blank: text.trim().is_empty(),
+		});
+		if end == input.len() {
+			break;
+		}
+		start = end + 1;
+	}
+	if lines.len() < 3 {
+		return (std::borrow::Cow::Borrowed(input), false);
+	}
+	let mut marked = vec![false; lines.len()];
+	let mut fence: Option<(char, usize)> = None;
+	let mut run = Vec::new();
+	let mut changed = false;
+	for index in 0..lines.len() {
+		let text = lines[index].text;
+		if let Some((ch, len)) = fence {
+			let line = text.strip_suffix('\r').unwrap_or(text);
+			let indent = line.len() - line.trim_start_matches(' ').len();
+			if indent <= 3 {
+				let body = &line[indent..];
+				let run_len = body.chars().take_while(|c| *c == ch).count();
+				if run_len >= len
+					&& body
+						.chars()
+						.skip(run_len)
+						.all(|c| c == ' ' || c == '\t')
+				{
+					fence = None;
+				}
+			}
+			continue;
+		}
+		if let Some(opened) = fence_open(text) {
+			if !run.is_empty() {
+				changed |= scan_formatted_run(&lines, &run, &mut marked);
+				run.clear();
+			}
+			fence = Some(opened);
+			continue;
+		}
+		if is_block_line(text) {
+			if !run.is_empty() {
+				changed |= scan_formatted_run(&lines, &run, &mut marked);
+				run.clear();
+			}
+			continue;
+		}
+		run.push(index);
+	}
+	if !run.is_empty() {
+		changed |= scan_formatted_run(&lines, &run, &mut marked);
+	}
+	if !changed {
+		return (std::borrow::Cow::Borrowed(input), false);
+	}
+	let mut out = String::with_capacity(input.len());
+	let mut copied = 0;
+	for (index, line) in lines.iter().enumerate() {
+		if marked[index] {
+			push_escaped_blank_markers(&mut out, &input[copied..line.start]);
+			out.push(BLANK_LINE_MARKER);
+			copied = line.end;
+		}
+	}
+	push_escaped_blank_markers(&mut out, &input[copied..]);
+	(std::borrow::Cow::Owned(out), true)
+}
+
+fn push_escaped_blank_markers(out: &mut String, mut text: &str) {
+	while let Some(at) = text.find(BLANK_LINE_MARKER) {
+		out.push_str(&text[..at]);
+		out.push(BLANK_LINE_MARKER);
+		out.push(BLANK_LINE_MARKER);
+		text = &text[at + BLANK_LINE_MARKER.len_utf8()..];
+	}
+	out.push_str(text);
+}
+
+/// Single markers are injected blank lines; doubled markers are source characters.
+fn restore_blank_markers(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut chars = text.chars();
+	while let Some(ch) = chars.next() {
+		if ch == BLANK_LINE_MARKER {
+			if chars.as_str().starts_with(BLANK_LINE_MARKER) {
+				chars.next();
+				out.push(BLANK_LINE_MARKER);
+			}
+		} else {
+			out.push(ch);
+		}
+	}
+	out
+}
+
 /// Discord quotes a line only for `> ` or `>>> ` (a space after the marker); CommonMark also
 /// quotes `>text`. Escape such bare markers at line starts outside code so they stay
 /// literal text. Only inserted backslashes differ from the input.
@@ -1074,6 +1364,7 @@ impl Formatted {
 		// the closing fence on its own line. Only inserted newlines differ from the source.
 		let normalized = normalize_fences(&source[..end]);
 		let normalized = escape_bare_quotes(&normalized);
+		let (normalized, restore_markers) = preserve_formatted_blank_lines(&normalized);
 		let input: &str = &normalized;
 		let mut output = Self {
 			spans: Vec::new(),
@@ -1287,7 +1578,7 @@ impl Formatted {
 								output.push("\n", style);
 							}
 							if let Some(block) = style.block {
-								output.close_block(block);
+								output.close_block(block, restore_markers);
 							}
 							subtext = false;
 							after_heading =
@@ -1388,7 +1679,7 @@ impl Formatted {
 					output.push(&text, style);
 					if let Some(block) = block {
 						output.blocks[usize::from(block)].code.push_str(&text);
-						output.close_block(block);
+						output.close_block(block, restore_markers);
 					}
 				}
 				Event::Code(text) => output.push(
@@ -1419,6 +1710,20 @@ impl Formatted {
 			for (_, style) in &mut output.spans[opening..] {
 				if style.spoiler == Some(region) {
 					style.spoiler = None;
+				}
+			}
+		}
+		if restore_markers {
+			for (text, _) in &mut output.spans {
+				if text.contains(BLANK_LINE_MARKER) {
+					let restored = restore_blank_markers(text);
+					*text = restored;
+				}
+			}
+			for link in &mut output.links {
+				if link.contains(BLANK_LINE_MARKER) {
+					let restored = restore_blank_markers(link);
+					*link = restored;
 				}
 			}
 		}
@@ -3399,8 +3704,12 @@ impl Formatted {
 		});
 		Some((self.blocks.len() - 1) as u8)
 	}
-	fn close_block(&mut self, index: u8) {
+	fn close_block(&mut self, index: u8, restore_markers: bool) {
 		let block = &mut self.blocks[usize::from(index)];
+		if restore_markers && block.code.contains(BLANK_LINE_MARKER) {
+			let restored = restore_blank_markers(&block.code);
+			block.code = restored;
+		}
 		let trimmed = block.code.trim_end_matches(['\n', '\r']).len();
 		block.code.truncate(trimmed);
 		block.display = block
@@ -6746,6 +7055,84 @@ mod tests {
 			}]);
 		}
 	}
+	#[test]
+	fn inline_formatting_spans_blank_lines_but_blocks_do_not() {
+		for (source, expected, accepts) in [
+			(
+				"**first\n\nsecond**",
+				"first\n\nsecond",
+				(|style: &Style| style.strong) as fn(&Style) -> bool,
+			),
+			(
+				"*first\n\nsecond*",
+				"first\n\nsecond",
+				(|style: &Style| style.italic) as fn(&Style) -> bool,
+			),
+			(
+				"__first\n\nsecond__",
+				"first\n\nsecond",
+				(|style: &Style| style.underline) as fn(&Style) -> bool,
+			),
+			(
+				"~~first\n\nsecond~~",
+				"first\n\nsecond",
+				(|style: &Style| style.strike) as fn(&Style) -> bool,
+			),
+			(
+				"||first\n\nsecond||",
+				"first\n\nsecond",
+				(|style: &Style| style.spoiler.is_some()) as fn(&Style) -> bool,
+			),
+			(
+				"`\\` **first\n\nsecond**",
+				"\\ first\n\nsecond",
+				(|style: &Style| style.strong) as fn(&Style) -> bool,
+			),
+		] {
+			let parsed = Formatted::parse(source);
+			let rendered: String = parsed.spans.iter().map(|(text, _)| text.as_str()).collect();
+			assert_eq!(rendered, expected, "{source}");
+			assert!(!rendered.contains(BLANK_LINE_MARKER), "{source}");
+			let mut styled = 0;
+			for (text, style) in &parsed.spans {
+				if text.chars().any(char::is_alphabetic) {
+					assert!(accepts(style), "{source}: {text:?}");
+					styled += 1;
+				}
+			}
+			assert!(styled > 0, "{source}");
+		}
+
+		// A span that never closes, code, block boundaries, and fences must not merge a
+		// genuinely empty paragraph line.
+		for source in [
+			"**first\n\nsecond",
+			"`**` first\n\nsecond",
+			"**first\n# heading\n\nsecond**",
+			"**first\n\n- item",
+			"```\n**first\n\nsecond**\n```",
+		] {
+			assert!(
+				!preserve_formatted_blank_lines(source).1,
+				"no inserted blank line for {source:?}"
+			);
+		}
+		let parsed = Formatted::parse("**first\n\nsecond");
+		let rendered: String = parsed.spans.iter().map(|(text, _)| text.as_str()).collect();
+		assert_eq!(rendered, "**first\n\nsecond");
+		assert!(parsed.spans.iter().all(|(_, style)| !style.strong));
+
+		// A source private-use character is not one of our markers, including in code.
+		let marker = BLANK_LINE_MARKER.to_string();
+		let source = format!("**first\n\nsecond** {marker}");
+		let parsed = Formatted::parse(&source);
+		let rendered: String = parsed.spans.iter().map(|(text, _)| text.as_str()).collect();
+		assert_eq!(rendered, format!("first\n\nsecond {marker}"));
+		let source = format!("**first\n\nsecond**\n```\n{marker}\n```");
+		let parsed = Formatted::parse(&source);
+		assert_eq!(parsed.blocks[0].code, marker);
+	}
+
 	#[test]
 	fn bounded_formatting_and_inert_external_content() {
 		let parsed = Formatted::parse(
