@@ -1078,10 +1078,11 @@ mod linux_processes {
 			let parent = tree[index].pid;
 			index += 1;
 			for (pid, ppid) in &parents {
-				if *ppid == parent && !tree.iter().any(|known| known.pid == *pid) {
-					if let Some(process) = read(*pid) {
-						tree.push(process);
-					}
+				if *ppid == parent
+					&& !tree.iter().any(|known| known.pid == *pid)
+					&& let Some(process) = read(*pid)
+				{
+					tree.push(process);
 				}
 			}
 		}
