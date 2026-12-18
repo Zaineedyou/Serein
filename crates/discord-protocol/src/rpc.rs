@@ -267,7 +267,7 @@ fn activity_buttons(buttons: Option<&Value>) -> (Vec<String>, Option<ButtonMetad
 		labels.push(label.to_owned());
 		urls.push(url.to_owned());
 	}
-	let metadata = (!labels.is_empty()).then(|| ButtonMetadata { button_urls: urls });
+	let metadata = (!labels.is_empty()).then_some(ButtonMetadata { button_urls: urls });
 	(labels, metadata)
 }
 
