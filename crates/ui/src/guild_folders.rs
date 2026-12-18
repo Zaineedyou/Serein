@@ -1221,6 +1221,7 @@ mod tests {
 			member_list_id: None,
 			message_count: None,
 			tags: None,
+			owner: None,
 		});
 		state.permissions.guilds.insert(
 			Id(11),

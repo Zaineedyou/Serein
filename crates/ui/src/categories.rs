@@ -2183,6 +2183,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}
 	}
 	#[test]
