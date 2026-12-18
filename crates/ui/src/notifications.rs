@@ -442,9 +442,8 @@ impl MessagingUi {
 					extensions::InterfaceTweak::ReadAllNotifications,
 				) {
 					ui.vertical_centered(|ui| {
-						let label = crate::i18n::translate(
-							"server-menu-all-read-item-mark-all-as-read",
-						);
+						let label =
+							crate::i18n::translate("server-menu-all-read-item-mark-all-as-read");
 						let action = ui
 							.add_enabled_ui(state.can_mark_all_read(), |ui| {
 								crate::icons::button(

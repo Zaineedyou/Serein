@@ -6564,10 +6564,8 @@ impl TimelineView {
 			ui.ctx().request_repaint();
 		}
 		if selected_reply.is_some() {
-			let mention = !crate::interface_tweaks::on(
-				ui.ctx(),
-				extensions::InterfaceTweak::NoReplyMention,
-			);
+			let mention =
+				!crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::NoReplyMention);
 			state.reply = selected_reply.map(|id| {
 				let mut reply = client_core::Reply::to(id);
 				reply.mention = mention;

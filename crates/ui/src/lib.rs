@@ -3994,7 +3994,11 @@ impl MessagingUi {
 			} else if state.pending[index].reply_conflicts(state.reply) {
 				// Restoring now would send this text to the newer reply's author.
 				state.status = "Cancel the current reply before restoring this message";
-			} else if state.drafts.get(&channel).is_none_or(|draft| draft.is_empty()) {
+			} else if state
+				.drafts
+				.get(&channel)
+				.is_none_or(|draft| draft.is_empty())
+			{
 				let pending = state.pending.remove(index);
 				if !pending.attachments.is_empty() {
 					state.status = "Text restored; reselect the attachment before sending again";
@@ -4123,7 +4127,10 @@ impl MessagingUi {
 		let clean_links = self.interface_tweak_on(extensions::InterfaceTweak::CleanOutgoingLinks);
 		let silent = self.interface_tweak_on(extensions::InterfaceTweak::SilentMessages);
 		if silent
-			&& state.drafts.get(&channel).is_none_or(|draft| draft.is_empty())
+			&& state
+				.drafts
+				.get(&channel)
+				.is_none_or(|draft| draft.is_empty())
 			&& !self.selected_files().is_empty()
 		{
 			state.drafts.insert(channel, "@silent".into());
@@ -4369,7 +4376,10 @@ impl MessagingUi {
 			&& !ctx.input(crate::text_menu::menu_key_pressed)
 			&& !egui::Popup::is_any_open(ctx)
 			&& ctx.memory(|memory| memory.has_focus(ui.make_persistent_id("message-input")))
-			&& state.drafts.get(&channel).is_none_or(|draft| draft.is_empty())
+			&& state
+				.drafts
+				.get(&channel)
+				.is_none_or(|draft| draft.is_empty())
 			&& ctx.input_mut(|input| {
 				!input.events.iter().any(ime_updates_text)
 					&& self

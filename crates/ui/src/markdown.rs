@@ -738,10 +738,7 @@ pub(super) fn confirm_external_link_noting(
 	if !truncated
 		&& (!confirm_links
 			|| discord
-			|| crate::interface_tweaks::on(
-				ctx,
-				extensions::InterfaceTweak::AlwaysTrustLinks,
-			))
+			|| crate::interface_tweaks::on(ctx, extensions::InterfaceTweak::AlwaysTrustLinks))
 	{
 		ctx.open_url(egui::OpenUrl::new_tab(target));
 		*opening = None;
