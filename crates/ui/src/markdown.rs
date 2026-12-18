@@ -735,7 +735,14 @@ pub(super) fn confirm_external_link_noting(
 				})
 			})
 	});
-	if !truncated && (!confirm_links || discord) {
+	if !truncated
+		&& (!confirm_links
+			|| discord
+			|| crate::interface_tweaks::on(
+				ctx,
+				extensions::InterfaceTweak::AlwaysTrustLinks,
+			))
+	{
 		ctx.open_url(egui::OpenUrl::new_tab(target));
 		*opening = None;
 		return;
@@ -4889,6 +4896,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(10),
 				guild: Some(Id(20)),
 				kind: 0,
@@ -5892,6 +5900,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(id),
 			kind,
 			guild,
@@ -7471,6 +7480,7 @@ mod tests {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					id: Id(2),
 					kind: 2,
 					guild: Some(Id(1)),
@@ -7870,6 +7880,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(2),
 			kind: 0,
 			guild: Some(Id(1)),

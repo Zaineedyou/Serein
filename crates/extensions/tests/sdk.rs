@@ -333,6 +333,14 @@ fn interface_tweaks_are_granted_activation_or_panel_output_and_unique() {
 			sdk::InterfaceTweak::AnonymousUploadNames,
 			sdk::InterfaceTweak::CopyEmojiMarkup,
 			sdk::InterfaceTweak::ReverseImageSearch,
+			sdk::InterfaceTweak::AlwaysTrustLinks,
+			sdk::InterfaceTweak::NoReplyMention,
+			sdk::InterfaceTweak::SilentMessages,
+			sdk::InterfaceTweak::StayOnline,
+			sdk::InterfaceTweak::BetterNsfwTag,
+			sdk::InterfaceTweak::TypingIndicator,
+			sdk::InterfaceTweak::ReadAllNotifications,
+			sdk::InterfaceTweak::GameActivityToggle,
 		]),
 		..Default::default()
 	};

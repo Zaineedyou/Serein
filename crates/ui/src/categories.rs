@@ -1434,6 +1434,20 @@ impl MessagingUi {
 								.flatten();
 							let in_voice =
 								direct_user.is_some_and(|user| voice_users.contains(&user.id));
+							let nsfw_tag = channel.nsfw
+								&& crate::interface_tweaks::on(
+									ui.ctx(),
+									extensions::InterfaceTweak::BetterNsfwTag,
+								);
+							let now = std::time::Instant::now();
+							let typing_until = (channel.guild.is_some()
+								&& !access.muted()
+								&& crate::interface_tweaks::on(
+									ui.ctx(),
+									extensions::InterfaceTweak::TypingIndicator,
+								))
+							.then(|| state.channel_typing_deadline(channel.id, now))
+							.flatten();
 							let mut tag_clicked = false;
 							let mut show_name = |ui: &mut egui::Ui| {
 								ui.allocate_ui_with_layout(
@@ -1494,6 +1508,41 @@ impl MessagingUi {
 												)
 												.truncate()
 												.selectable(false),
+											);
+										}
+										if nsfw_tag {
+											ui.add(
+												egui::Label::new(
+													RichText::new("NSFW")
+														.size(10.0)
+														.color(colors.danger),
+												)
+												.selectable(false),
+											)
+											.on_hover_text(crate::i18n::translate(
+												"channel-menu-overview-age-restricted-channel",
+											));
+										}
+										if let Some(deadline) = typing_until {
+											let (rect, response) = ui.allocate_exact_size(
+												egui::vec2(17.0, 16.0),
+												egui::Sense::hover(),
+											);
+											for dot in 0..3 {
+												ui.painter().circle_filled(
+													egui::pos2(
+														rect.left() + 3.5 + dot as f32 * 5.0,
+														rect.center().y,
+													),
+													1.8,
+													colors.muted,
+												);
+											}
+											response.on_hover_text(crate::i18n::translate(
+												"typing-badge-typing",
+											));
+											ui.ctx().request_repaint_after(
+												deadline.saturating_duration_since(now),
 											);
 										}
 									},
@@ -2171,6 +2220,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			last_message: None,
 			id: Id(id),
 			guild: Some(Id(100)),

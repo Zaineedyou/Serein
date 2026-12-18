@@ -4469,6 +4469,7 @@ impl Desktop {
 							user_limit: Patch::Absent,
 							bitrate: Patch::Absent,
 							slowmode: Patch::Absent,
+							nsfw: model::Patch::Absent,
 							id: channel,
 							name: name.map_or(Patch::Absent, Patch::Value),
 							icon: match icon {
@@ -4842,6 +4843,7 @@ impl Desktop {
 							user_limit: None,
 							bitrate: None,
 							slowmode: 0,
+							nsfw: false,
 							id: model::Id(self.synthetic_id),
 							guild: Some(guild),
 							parent_id: Some(parent),
@@ -4898,6 +4900,7 @@ impl Desktop {
 							user_limit: None,
 							bitrate: None,
 							slowmode: 0,
+							nsfw: false,
 							id: model::Id(id),
 							guild: Some(guild),
 							parent_id: Some(parent),
@@ -6922,8 +6925,12 @@ impl eframe::App for Desktop {
 				.active
 				.as_ref()
 				.is_some_and(|call| call.phase != client_core::voice::Phase::Failed);
-			let timeout = (self.messaging.auto_idle && !in_call)
-				.then(|| Duration::from_secs(self.messaging.idle_timeout().into()));
+			let timeout = (self.messaging.auto_idle
+				&& !in_call
+				&& !self
+					.messaging
+					.interface_tweak_on(extensions::InterfaceTweak::StayOnline))
+			.then(|| Duration::from_secs(self.messaging.idle_timeout().into()));
 			connection
 				.auto_idle
 				.send_if_modified(|current| std::mem::replace(current, timeout) != timeout);

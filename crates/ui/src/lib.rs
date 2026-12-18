@@ -3307,6 +3307,32 @@ impl MessagingUi {
 										self.settings.open = true;
 										egui::Popup::close_all(ui.ctx());
 									}
+									if crate::interface_tweaks::on(
+										ui.ctx(),
+										extensions::InterfaceTweak::GameActivityToggle,
+									) {
+										let label = crate::i18n::translate(
+											"settings-activity-settings-share-game-activity",
+										);
+										let color = if self.share_game_activity {
+											colors.accent
+										} else {
+											colors.text
+										};
+										if icons::button_colored(
+											ui,
+											icons::Icon::GameController,
+											32.0,
+											label.as_str(),
+											color,
+										)
+										.clicked()
+										{
+											self.share_game_activity = !self.share_game_activity;
+											self.discord_activity_sharing_request =
+												self.share_game_activity.then_some(true);
+										}
+									}
 									self.mute_toggle_with_settings(ui, state, commands, true);
 									ui.add_space(4.0);
 									self.mute_toggle_with_settings(ui, state, commands, false);
@@ -3968,7 +3994,7 @@ impl MessagingUi {
 			} else if state.pending[index].reply_conflicts(state.reply) {
 				// Restoring now would send this text to the newer reply's author.
 				state.status = "Cancel the current reply before restoring this message";
-			} else if state.drafts.get(&channel).is_none_or(String::is_empty) {
+			} else if state.drafts.get(&channel).is_none_or(|draft| draft.is_empty()) {
 				let pending = state.pending.remove(index);
 				if !pending.attachments.is_empty() {
 					state.status = "Text restored; reselect the attachment before sending again";
@@ -4095,19 +4121,33 @@ impl MessagingUi {
 			return;
 		}
 		let clean_links = self.interface_tweak_on(extensions::InterfaceTweak::CleanOutgoingLinks);
+		let silent = self.interface_tweak_on(extensions::InterfaceTweak::SilentMessages);
+		if silent
+			&& state.drafts.get(&channel).is_none_or(|draft| draft.is_empty())
+			&& !self.selected_files().is_empty()
+		{
+			state.drafts.insert(channel, "@silent".into());
+		}
 		let transformed = self.convert_emoticons
 			|| self.send_time_timestamps
 			|| self.unindent_code_blocks
 			|| !self.text_replace_rules.is_empty();
 		let mut replacements_skipped = false;
 		let mut replacements_emptied = false;
-		let original_draft = if transformed || clean_links {
+		let original_draft = if transformed || clean_links || silent {
 			state.drafts.get_mut(&channel).map(|draft| {
 				let (mut converted, skipped, emptied) = self.outgoing_transform(draft, false);
 				replacements_skipped = skipped;
 				replacements_emptied = emptied;
 				if clean_links && let Some(cleaned) = clean_links::clean(&converted) {
 					converted = cleaned;
+				}
+				if silent && !model::message_options::content(&converted).1 {
+					if converted.is_empty() {
+						converted = "@silent".into();
+					} else {
+						converted.insert_str(0, "@silent ");
+					}
 				}
 				std::mem::replace(draft, converted)
 			})
@@ -4329,7 +4369,7 @@ impl MessagingUi {
 			&& !ctx.input(crate::text_menu::menu_key_pressed)
 			&& !egui::Popup::is_any_open(ctx)
 			&& ctx.memory(|memory| memory.has_focus(ui.make_persistent_id("message-input")))
-			&& state.drafts.get(&channel).is_none_or(String::is_empty)
+			&& state.drafts.get(&channel).is_none_or(|draft| draft.is_empty())
 			&& ctx.input_mut(|input| {
 				!input.events.iter().any(ime_updates_text)
 					&& self
@@ -9470,6 +9510,7 @@ mod composer_tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(10),
 				guild: None,
 				parent_id: None,
@@ -11935,6 +11976,7 @@ mod composer_tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(11),
 				guild: None,
 				kind: 1,
@@ -12012,6 +12054,7 @@ mod composer_tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				last_message: None,
 				id: Id(1),
 				guild: Some(Id(2)),
@@ -12211,6 +12254,7 @@ mod composer_tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				last_message: None,
 				id: Id(1),
 				guild: None,
@@ -12786,6 +12830,7 @@ mod composer_tests {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					last_message: None,
 					id: Id(1),
 					guild,
@@ -13417,6 +13462,7 @@ mod composer_tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				last_message: None,
 				id: Id(1),
 				guild: None,

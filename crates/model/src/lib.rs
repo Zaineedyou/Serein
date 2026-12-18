@@ -407,6 +407,9 @@ pub struct Channel {
 	pub bitrate: Option<u32>,
 	/// Seconds a member waits between messages here; zero when slowmode is off.
 	pub slowmode: u16,
+	/// Age-restricted channel that requires acknowledgement before viewing.
+	#[serde(default)]
+	pub nsfw: bool,
 	/// Forum tags offered by a forum or media channel, or applied to one of its posts.
 	pub tags: Option<Box<forum::Tags>>,
 }
@@ -480,6 +483,8 @@ pub struct ChannelPatch {
 	pub bitrate: Patch<u32>,
 	/// Null arrives as a zero value.
 	pub slowmode: Patch<u16>,
+	/// Age-restricted flag; absent when unchanged.
+	pub nsfw: Patch<bool>,
 	/// Channel updates carry whole objects, so present tags replace the known ones.
 	pub tags: Patch<Box<forum::Tags>>,
 	/// Group DM ownership changes; absent when the service omitted it.

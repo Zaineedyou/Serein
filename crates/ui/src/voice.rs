@@ -9009,6 +9009,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				last_message: None,
 				id: Id(1),
 				guild: None,

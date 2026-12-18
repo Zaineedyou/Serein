@@ -1193,6 +1193,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: channel,
 				guild: None,
 				parent_id: None,

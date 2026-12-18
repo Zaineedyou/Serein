@@ -743,6 +743,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(id),
 			guild: Some(Id(1)),
 			parent_id: parent,

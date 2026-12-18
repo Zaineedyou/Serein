@@ -853,6 +853,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			tags: None,
 			owner: None,
 		}

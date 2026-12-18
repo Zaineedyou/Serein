@@ -1209,6 +1209,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(111),
 			guild: Some(Id(11)),
 			parent_id: None,

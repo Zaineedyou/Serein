@@ -1046,6 +1046,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(38),
 			guild: Some(Id(10)),
 			kind: 13,

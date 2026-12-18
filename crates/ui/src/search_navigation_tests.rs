@@ -13,6 +13,7 @@ fn state() -> State {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(10),
 			guild: None,
 			parent_id: None,

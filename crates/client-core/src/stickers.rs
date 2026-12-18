@@ -184,6 +184,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(1),
 				guild: None,
 				parent_id: None,

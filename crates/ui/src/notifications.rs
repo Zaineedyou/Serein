@@ -437,6 +437,29 @@ impl MessagingUi {
 				if response.clicked() {
 					self.open_home(state, commands);
 				}
+				if crate::interface_tweaks::on(
+					ui.ctx(),
+					extensions::InterfaceTweak::ReadAllNotifications,
+				) {
+					ui.vertical_centered(|ui| {
+						let label = crate::i18n::translate(
+							"server-menu-all-read-item-mark-all-as-read",
+						);
+						let action = ui
+							.add_enabled_ui(state.can_mark_all_read(), |ui| {
+								crate::icons::button(
+									ui,
+									crate::icons::Icon::Check,
+									32.0,
+									label.as_str(),
+								)
+							})
+							.inner;
+						if action.clicked() {
+							self.server_menu.mark_all_read_requested = true;
+						}
+					});
+				}
 				self.scroll
 					.attach(
 						ui,
@@ -821,6 +844,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(44),
 				guild: None,
 				parent_id: None,
@@ -853,6 +877,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(45),
 				guild: None,
 				parent_id: None,

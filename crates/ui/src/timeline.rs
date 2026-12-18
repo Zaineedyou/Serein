@@ -6564,7 +6564,15 @@ impl TimelineView {
 			ui.ctx().request_repaint();
 		}
 		if selected_reply.is_some() {
-			state.reply = selected_reply.map(client_core::Reply::to);
+			let mention = !crate::interface_tweaks::on(
+				ui.ctx(),
+				extensions::InterfaceTweak::NoReplyMention,
+			);
+			state.reply = selected_reply.map(|id| {
+				let mut reply = client_core::Reply::to(id);
+				reply.mention = mention;
+				reply
+			});
 			self.reply_started = true;
 		}
 		let distance_from_bottom =
@@ -7685,6 +7693,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(20),
 				guild: None,
 				parent_id: None,
@@ -8257,6 +8266,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(20),
 				guild: None,
 				parent_id: None,
@@ -10116,6 +10126,7 @@ mod tests {
 						user_limit: None,
 						bitrate: None,
 						slowmode: 0,
+						nsfw: false,
 						id: thread,
 						guild: Some(Id(10)),
 						parent_id: Some(parent),
@@ -10944,6 +10955,7 @@ mod tests {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					id: Id(20),
 					guild: None,
 					parent_id: None,
@@ -11081,6 +11093,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(id),
 				guild: Some(Id(guild)),
 				parent_id: None,
@@ -11364,6 +11377,7 @@ mod tests {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					id: Id(20),
 					guild: None,
 					parent_id: None,
@@ -11468,6 +11482,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(20),
 				guild: None,
 				parent_id: None,
@@ -11579,6 +11594,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(20),
 				guild: None,
 				parent_id: None,
@@ -11823,6 +11839,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(20),
 				guild: None,
 				parent_id: None,
@@ -13451,6 +13468,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(4),
 			guild: Some(Id(5)),
 			name: "a".into(),
@@ -13547,6 +13565,7 @@ mod tests {
 				user_limit: model::Patch::Absent,
 				bitrate: model::Patch::Absent,
 				slowmode: model::Patch::Absent,
+				nsfw: model::Patch::Absent,
 				id: Id(4),
 				name: model::Patch::Value("a-much-longer-channel-reference".into()),
 				last_message: model::Patch::Absent,
@@ -14253,6 +14272,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(channel),
 				guild: None,
 				parent_id: None,

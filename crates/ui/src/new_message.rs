@@ -360,6 +360,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			owner: None,
 		});
 		state.invalidate_navigation();
@@ -413,6 +414,7 @@ mod tests {
 			user_limit: None,
 			bitrate: None,
 			slowmode: 0,
+			nsfw: false,
 			last_message: None,
 			id: Id(50),
 			guild: None,

@@ -1505,6 +1505,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					id: model::Id(38),
 					guild: Some(model::Id(10)),
 					parent_id: Some(model::Id(24)),

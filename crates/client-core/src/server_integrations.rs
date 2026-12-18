@@ -220,6 +220,7 @@ mod tests {
 				user_limit: None,
 				bitrate: None,
 				slowmode: 0,
+				nsfw: false,
 				id: Id(3),
 				guild: Some(Id(2)),
 				parent_id: None,
