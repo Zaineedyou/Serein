@@ -5,6 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_MESSAGES: usize = 500;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MUTATIONS: usize = 1024;
+/// Earlier versions kept per message and in total for this session's edit history.
+pub const MAX_EDITS_PER_MESSAGE: usize = 8;
+pub const MAX_EDITS: usize = 256;
+pub const MAX_EDIT_BYTES: usize = 256 * 1024;
+const MAX_EDIT_CONTENT: usize = 8 * 1024;
+
+/// One earlier version of a message, kept for this session only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastEdit {
+	pub content: String,
+	pub edited_at: Option<i128>,
+}
 
 fn keep_author_membership(message: &mut Message, roles: &[Id], nick: Option<&str>) {
 	if message.author_roles.is_empty() && !roles.is_empty() {
@@ -34,6 +46,9 @@ pub struct Timeline {
 	preserve_deleted_messages: bool,
 	/// Nickname set while a page was loading; applied to that page's rows of `user`.
 	pending_nick: Option<(Id, Option<String>)>,
+	// Earlier message versions by ID, oldest first, bounded by MAX_EDITS and MAX_EDIT_BYTES.
+	edits: BTreeMap<Id, Vec<PastEdit>>,
+	edit_bytes: usize,
 }
 impl Timeline {
 	pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Message> {
@@ -175,6 +190,7 @@ impl Timeline {
 		};
 		self.bytes -= old.bytes();
 		self.payload_count -= 1;
+		self.clear_edit_history(id);
 		true
 	}
 	pub fn len(&self) -> usize {
@@ -454,8 +470,21 @@ impl Timeline {
 			if let Some(old) = self.patches.remove(&patch.id) {
 				self.patch_bytes -= patch_bytes(&old);
 			}
+			let previous = match &patch.content {
+				Patch::Value(content) if !content.is_empty() && *content != message.content => {
+					Some(PastEdit {
+						content: message.content.clone(),
+						edited_at: message.edited_at,
+					})
+				}
+				_ => None,
+			};
 			apply_patch(&mut message, &patch);
+			let id = message.id;
 			self.insert(message, true, false)?;
+			if let Some(previous) = previous {
+				self.record_edit(id, previous);
+			}
 		} else if self.loading {
 			if self.patches.get(&patch.id).is_some_and(|previous| {
                 matches!((&previous.edited, &patch.edited), (Patch::Value(old), Patch::Value(new)) if new < old)
@@ -527,6 +556,54 @@ impl Timeline {
 			self.patch_bytes -= patch_bytes(&old);
 		}
 		Ok(())
+	}
+	/// Earlier versions of `id`, oldest first, for the MessageLogger edits tweak.
+	pub fn edit_history(&self, id: Id) -> &[PastEdit] {
+		self.edits.get(&id).map_or(&[], Vec::as_slice)
+	}
+	/// Forget every earlier version kept for `id`.
+	pub fn clear_edit_history(&mut self, id: Id) {
+		if let Some(edits) = self.edits.remove(&id) {
+			for edit in edits {
+				self.edit_bytes = self.edit_bytes.saturating_sub(edit.content.len());
+			}
+		}
+	}
+	fn record_edit(&mut self, id: Id, mut past: PastEdit) {
+		if past.content.is_empty() {
+			return;
+		}
+		if past.content.len() > MAX_EDIT_CONTENT {
+			let mut end = MAX_EDIT_CONTENT;
+			while !past.content.is_char_boundary(end) {
+				end -= 1;
+			}
+			past.content.truncate(end);
+		}
+		let history = self.edits.entry(id).or_default();
+		if history.len() >= MAX_EDITS_PER_MESSAGE {
+			let removed = history.remove(0);
+			self.edit_bytes = self.edit_bytes.saturating_sub(removed.content.len());
+		}
+		self.edit_bytes += past.content.len();
+		history.push(past);
+		// Stay inside the session budget by dropping the oldest histories first.
+		while self.edit_bytes > MAX_EDIT_BYTES || self.edits.values().map(Vec::len).sum::<usize>() > MAX_EDITS {
+			let Some(key) = self.edits.keys().next().copied() else {
+				break;
+			};
+			let removed = {
+				let mut removed_bytes = 0;
+				if let Some(entries) = self.edits.get_mut(&key) {
+					removed_bytes += entries.remove(0).content.len();
+					if entries.is_empty() {
+						self.edits.remove(&key);
+					}
+				}
+				removed_bytes
+			};
+			self.edit_bytes = self.edit_bytes.saturating_sub(removed);
+		}
 	}
 	pub fn clear(&mut self) {
 		*self = Self::default();

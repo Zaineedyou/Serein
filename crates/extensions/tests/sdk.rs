@@ -341,6 +341,15 @@ fn interface_tweaks_are_granted_activation_or_panel_output_and_unique() {
 			sdk::InterfaceTweak::TypingIndicator,
 			sdk::InterfaceTweak::ReadAllNotifications,
 			sdk::InterfaceTweak::GameActivityToggle,
+			sdk::InterfaceTweak::DeviceSpoofAndroid,
+			sdk::InterfaceTweak::DeviceSpoofIos,
+			sdk::InterfaceTweak::DeviceSpoofWindows,
+			sdk::InterfaceTweak::DeviceSpoofMacos,
+			sdk::InterfaceTweak::DeviceSpoofLinux,
+			sdk::InterfaceTweak::BetterFolders,
+			sdk::InterfaceTweak::FakeNitro,
+			sdk::InterfaceTweak::MessageLoggerEdits,
+			sdk::InterfaceTweak::MessageSelect,
 		]),
 		..Default::default()
 	};

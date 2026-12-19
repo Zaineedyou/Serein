@@ -572,6 +572,7 @@ impl MessagingUi {
 		{
 			commands.push(command);
 		}
+		self.better_folders_panel(ui, state, commands);
 	}
 }
 

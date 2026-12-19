@@ -4088,6 +4088,19 @@ impl MessagingUi {
 		(out, replacements_skipped, replacements_emptied)
 	}
 
+	/// FakeNitro: custom emoji markup the current conversation cannot use
+	/// goes out as a Markdown link to its CDN picture.
+	fn fake_nitro_transform(&self, state: &State, channel: Id, text: &str) -> Option<String> {
+		if !self.interface_tweak_on(extensions::InterfaceTweak::FakeNitro) {
+			return None;
+		}
+		outgoing::fake_emojis(text, |id| {
+			let (guild, emoji) = state.custom_emoji(id)?;
+			(!state.can_send_custom_emoji(channel, guild.id, emoji))
+				.then(|| (emoji.name.clone(), emoji.animated))
+		})
+	}
+
 	fn submit_composer(
 		&mut self,
 		state: &mut State,
@@ -4135,17 +4148,25 @@ impl MessagingUi {
 		{
 			state.drafts.insert(channel, "@silent".into());
 		}
+		let fake_nitro = self.interface_tweak_on(extensions::InterfaceTweak::FakeNitro);
 		let transformed = self.convert_emoticons
 			|| self.send_time_timestamps
 			|| self.unindent_code_blocks
-			|| !self.text_replace_rules.is_empty();
+			|| !self.text_replace_rules.is_empty()
+			|| fake_nitro;
 		let mut replacements_skipped = false;
 		let mut replacements_emptied = false;
 		let original_draft = if transformed || clean_links || silent {
-			state.drafts.get_mut(&channel).map(|draft| {
-				let (mut converted, skipped, emptied) = self.outgoing_transform(draft, false);
+			state.drafts.get(&channel).cloned().map(|original| {
+				let (mut converted, skipped, emptied) = self.outgoing_transform(&original, false);
 				replacements_skipped = skipped;
 				replacements_emptied = emptied;
+				if fake_nitro
+					&& let Some(rewritten) =
+						self.fake_nitro_transform(state, channel, &converted)
+				{
+					converted = rewritten;
+				}
 				if clean_links && let Some(cleaned) = clean_links::clean(&converted) {
 					converted = cleaned;
 				}
@@ -4156,7 +4177,8 @@ impl MessagingUi {
 						converted.insert_str(0, "@silent ");
 					}
 				}
-				std::mem::replace(draft, converted)
+				state.drafts.insert(channel, converted);
+				original
 			})
 		} else {
 			None
@@ -5137,7 +5159,8 @@ impl MessagingUi {
                         }
                         let pick = ui
                             .add_enabled_ui(!application_command && !self.ime_active && !ime_this_frame, |ui| {
-                                self.emoji_picker.hide_nitro_emojis = self.hide_nitro_emojis;
+                                self.emoji_picker.hide_nitro_emojis = self.hide_nitro_emojis
+                                    && !self.interface_tweak_on(extensions::InterfaceTweak::FakeNitro);
                                 self.emoji_picker.preload = self.preload_on_hover;
                                 self.emoji_picker
                                     .show(ui, state, channel, &mut self.avatars, commands)
@@ -5593,8 +5616,13 @@ impl MessagingUi {
                             && self.slash_commands.can_submit(state, channel);
                         if (send || slash_run) && !cancel_edit {
                             if let Some((edit_channel, message, content)) = &editing {
-                                let (edited, replacements_skipped, replacements_emptied) =
+                                let (mut edited, replacements_skipped, replacements_emptied) =
                                     self.outgoing_transform(content, true);
+                                if let Some(rewritten) =
+                                    self.fake_nitro_transform(state, *edit_channel, &edited)
+                                {
+                                    edited = rewritten;
+                                }
                                 // Like the official client, saving an emptied edit asks to delete the
                                 // message. Attachments would outlive the text, so those keep the edit.
                                 if content.trim().is_empty()
@@ -6239,6 +6267,22 @@ impl MessagingUi {
 		crate::text_menu::begin_frame(ui.ctx(), focused);
 		self.clear_inactive_composer_undo(ui.ctx(), state.generation, state.selected);
 		interface_tweaks::publish(ui.ctx(), &self.interface_tweaks);
+		let spoof = if self.interface_tweak_on(extensions::InterfaceTweak::DeviceSpoofAndroid) {
+			client_core::fingerprint::DeviceSpoof::Android
+		} else if self.interface_tweak_on(extensions::InterfaceTweak::DeviceSpoofIos) {
+			client_core::fingerprint::DeviceSpoof::Ios
+		} else if self.interface_tweak_on(extensions::InterfaceTweak::DeviceSpoofWindows) {
+			client_core::fingerprint::DeviceSpoof::Windows
+		} else if self.interface_tweak_on(extensions::InterfaceTweak::DeviceSpoofMacos) {
+			client_core::fingerprint::DeviceSpoof::Macos
+		} else if self.interface_tweak_on(extensions::InterfaceTweak::DeviceSpoofLinux) {
+			client_core::fingerprint::DeviceSpoof::Linux
+		} else {
+			client_core::fingerprint::DeviceSpoof::Auto
+		};
+		if client_core::fingerprint::selected_device_spoof() != spoof {
+			client_core::fingerprint::set_device_spoof(spoof);
+		}
 		rtl::scope(
 			ui.ctx(),
 			state.generation,
@@ -6619,15 +6663,19 @@ impl MessagingUi {
 		// it, keep their width, and the saved list width means the same in both states.
 		let hidden = self.server_list_hidden();
 		let rail = notifications::RAIL_WIDTH;
-		let sidebar_max = self.prepare_reading_sidebar(ui, "navigation", rail);
+		let folder_column = !hidden
+			&& crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::BetterFolders)
+			&& self.has_folder_column(state);
+		let rail_width = rail + if folder_column { rail } else { 0.0 };
+		let sidebar_max = self.prepare_reading_sidebar(ui, "navigation", rail_width);
 		// See-through chrome paints each section once; a shared column coat would stack under
 		// the rail and account strip and make them denser than the title bar.
 		let layered = design::layered_sections(ui);
 		let navigation = egui::Panel::left("navigation")
 			.resizable(true)
 			.show_separator_line(!design::has_window_background(ui))
-			.default_size(rail + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
-			.size_range(rail + 190.0..=rail + sidebar_max)
+			.default_size(rail_width + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
+			.size_range(rail_width + 190.0..=rail_width + sidebar_max)
 			.frame(
 				egui::Frame::new()
 					.fill(if layered {
@@ -7384,6 +7432,9 @@ impl MessagingUi {
 					&& let Some(command) = state.prepare_clear_embeds(channel, message)
 				{
 					commands.push(command);
+				}
+				if let Some(id) = self.timeline.clear_edit_history.take() {
+					state.timeline.clear_edit_history(id);
 				}
 				if let Some(id) = self.timeline.remove_preserved.take() {
 					state.discard_preserved_deleted(id);

@@ -1300,3 +1300,101 @@ mod tests {
 		);
 	}
 }
+
+/// Replaces custom emoji markup that `fake` says is not usable in the current
+/// conversation (`<:name:id>` / `<a:name:id>`) with Markdown links to the
+/// emoji's CDN picture, spaced from adjacent words. Escaped markup and code are
+/// left alone; `None` when nothing changed or the result would be too large.
+pub(crate) fn fake_emojis(
+	content: &str,
+	mut fake: impl FnMut(model::Id) -> Option<(String, bool)>,
+) -> Option<String> {
+	if content.len() > MAX_REPLACED_BYTES {
+		return None;
+	}
+	let code = code_ranges(content);
+	let bytes = content.as_bytes();
+	let mut out = String::with_capacity(content.len());
+	let mut last = 0;
+	let mut changed = false;
+	let mut at = 0;
+	while at < bytes.len() {
+		if bytes[at] != b'<' {
+			at += 1;
+			continue;
+		}
+		let start = at;
+		let mut cursor = at + 1;
+		let animated = bytes.get(cursor) == Some(&b'a');
+		if animated {
+			cursor += 1;
+		}
+		if bytes.get(cursor) != Some(&b':') {
+			at += 1;
+			continue;
+		}
+		cursor += 1;
+		let name_start = cursor;
+		while cursor < bytes.len() {
+			let ch = content[cursor..].chars().next().expect("char boundary");
+			if ch == ':' {
+				break;
+			}
+			if !(ch.is_alphanumeric() || ch == '_') {
+				break;
+			}
+			cursor += ch.len_utf8();
+		}
+		if cursor == name_start || bytes.get(cursor) != Some(&b':') {
+			at += 1;
+			continue;
+		}
+		cursor += 1;
+		let id_start = cursor;
+		while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+			cursor += 1;
+		}
+		if cursor == id_start || bytes.get(cursor) != Some(&b'>') {
+			at += 1;
+			continue;
+		}
+		let end = cursor + 1;
+		at = end;
+		let backslashes = content[..start]
+			.bytes()
+			.rev()
+			.take_while(|b| *b == b'\\')
+			.count();
+		if backslashes % 2 == 1 || code.iter().any(|range| range.contains(&start)) {
+			continue;
+		}
+		let Ok(id) = content[id_start..cursor].parse::<u64>() else {
+			continue;
+		};
+		let id = model::Id(id);
+		let Some((name, animated)) = fake(id) else {
+			continue;
+		};
+		let Some(link) = model::ImageShare::Emoji { id, animated }.markdown(&name) else {
+			continue;
+		};
+		if out.len() + (start - last) + link.len() + 16 > MAX_REPLACED_BYTES {
+			return None;
+		}
+		out.push_str(&content[last..start]);
+		if out.chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+			out.push(' ');
+		}
+		out.push_str(&link);
+		if content[end..].chars().next().is_some_and(|c| !c.is_whitespace()) {
+			out.push(' ');
+		}
+		last = end;
+		changed = true;
+	}
+	if !changed {
+		return None;
+	}
+	out.push_str(&content[last..]);
+	Some(out)
+}

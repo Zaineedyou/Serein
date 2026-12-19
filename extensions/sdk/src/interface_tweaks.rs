@@ -75,6 +75,24 @@ pub enum InterfaceTweak {
 	ReadAllNotifications,
 	/// A button in the user panel toggles sharing your game activity.
 	GameActivityToggle,
+	/// Present to Discord as an Android phone from the next gateway connection.
+	DeviceSpoofAndroid,
+	/// Present to Discord as an iPhone from the next gateway connection.
+	DeviceSpoofIos,
+	/// Present to Discord as a Windows PC from the next gateway connection.
+	DeviceSpoofWindows,
+	/// Present to Discord as a Mac from the next gateway connection.
+	DeviceSpoofMacos,
+	/// Present to Discord as a Linux PC from the next gateway connection.
+	DeviceSpoofLinux,
+	/// Open folders show their servers in a column beside the server list.
+	BetterFolders,
+	/// Custom emoji and stickers you cannot use there go out as CDN links; such links render again.
+	FakeNitro,
+	/// Edited messages keep their earlier versions for the session, shown and clearable.
+	MessageLoggerEdits,
+	/// Hold Ctrl+Shift and click messages to check them off, then Ctrl+C copies them; Esc clears.
+	MessageSelect,
 }
 
 /// Activation or panel output that sets the plugin's interface tweaks, preserving `Output`

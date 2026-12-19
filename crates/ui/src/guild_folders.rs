@@ -441,6 +441,219 @@ impl MessagingUi {
 			});
 	}
 
+	/// Whether the BetterFolders column has any open folder to show.
+	pub(super) fn has_folder_column(&self, state: &State) -> bool {
+		state.guild_folders.as_ref().is_some_and(|settings| {
+			settings.folders.iter().any(|folder| {
+				folder.id.is_some_and(|id| self.folder_ui.expanded.contains(&id))
+					&& folder.guild_ids.iter().any(|id| state.guild(*id).is_some())
+			})
+		})
+	}
+
+	/// The BetterFolders column: each open folder's servers beside the server rail.
+	pub(super) fn better_folders_panel(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		commands: &mut Vec<Command>,
+	) {
+		if !crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::BetterFolders)
+			|| !self.has_folder_column(state)
+		{
+			return;
+		}
+		let colors = design::palette(ui);
+		let call_guild = state.voice.active.as_ref().and_then(|call| {
+			if call.phase == client_core::voice::Phase::Failed {
+				None
+			} else {
+				call.guild
+			}
+		});
+		let folders: Vec<(u64, String, u32, Vec<Id>)> = state
+			.guild_folders
+			.as_ref()
+			.map(|settings| {
+				settings
+					.folders
+					.iter()
+					.filter(|folder| {
+						folder
+							.id
+							.is_some_and(|id| self.folder_ui.expanded.contains(&id))
+					})
+					.map(|folder| {
+						(
+							folder.id.unwrap_or_default(),
+							folder
+								.name
+								.clone()
+								.unwrap_or_else(|| "Server folder".into()),
+							folder.color.unwrap_or(design::DEFAULT_PRIMARY_RGB),
+							folder
+								.guild_ids
+								.iter()
+								.copied()
+								.filter(|id| state.guild(*id).is_some())
+								.collect(),
+						)
+					})
+					.filter(|folder| !folder.3.is_empty())
+					.collect()
+			})
+			.unwrap_or_default();
+		if folders.is_empty() {
+			return;
+		}
+		egui::Panel::left("better-folders")
+			.resizable(false)
+			.exact_size(crate::notifications::RAIL_WIDTH)
+			.show_separator_line(false)
+			.frame(
+				egui::Frame::new()
+					.fill(design::section_surface(
+						ui,
+						design::window_palette(ui).base,
+						design::ImageSection::ServerList,
+					))
+					.inner_margin(egui::Margin {
+						left: 12,
+						right: 12,
+						top: if self.shows_title_bar() { 4 } else { 12 },
+						bottom: 8,
+					}),
+			)
+			.show(ui, |ui| {
+				ui.spacing_mut().item_spacing.y = 8.0;
+				let mut selected = None;
+				egui::ScrollArea::vertical()
+					.id_salt("better-folders-scroll")
+					.scroll_bar_visibility(
+						egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+					)
+					.auto_shrink([false, false])
+					.show(ui, |ui| {
+						for (folder_id, name, rgb, guilds) in &folders {
+							let folder = state
+								.guild_folders
+								.as_ref()
+								.and_then(|settings| {
+									settings
+										.folders
+										.iter()
+										.find(|f| f.id == Some(*folder_id))
+								})
+								.cloned();
+							let tint = Color32::from_rgb(
+								(*rgb >> 16) as u8,
+								(*rgb >> 8) as u8,
+								*rgb as u8,
+							);
+							let (rect, header) = ui.allocate_exact_size(
+								egui::Vec2::splat(RAIL_TILE),
+								Sense::click(),
+							);
+							if let Some(folder) = &folder {
+								paint_folder_tile(
+									ui,
+									&mut self.avatars,
+									rect,
+									tint.gamma_multiply(0.35),
+									folder_mosaic(folder, state),
+									state.demo,
+								);
+								icons::paint(
+									ui.painter(),
+									Icon::FolderOpen,
+									rect.shrink(7.5),
+									tint,
+								);
+							}
+							design::rail_name(&header, name);
+							if header.clicked() {
+								self.folder_ui.toggle(
+									*folder_id,
+									crate::interface_tweaks::on(
+										ui.ctx(),
+										extensions::InterfaceTweak::SingleOpenFolder,
+									),
+								);
+								self.expanded_folders = self
+									.folder_ui
+									.expanded
+									.iter()
+									.copied()
+									.take(256)
+									.collect();
+							}
+							for &id in guilds {
+								let Some(guild) = state.guild(id).cloned() else {
+									continue;
+								};
+								let response = self.avatars.show_guild_rail(
+									ui,
+									&guild,
+									self.guild == Some(id),
+									state.demo,
+								);
+								let (unread, count) = self.rail_cache.guild_badge(id);
+								rail_indicator(
+									ui,
+									response.id,
+									response.rect,
+									self.guild == Some(id),
+									response.hovered() || response.has_focus(),
+									unread,
+								);
+								if call_guild == Some(id)
+									|| self.rail_cache.guild_voice(id)
+								{
+									voice_badge(ui, response.rect, call_guild == Some(id));
+								}
+								rail_badge(ui, response.id, response.rect, count, colors.base);
+								self.guild_rail_name(&response, state, &guild);
+								self.preload.guild(&response, state, id);
+								if response.clicked() {
+									self.guild = Some(id);
+									selected = Some(id);
+								}
+								response.context_menu(|ui| {
+									ui.set_width(232.0);
+									crate::extensions_ui::context_menu_items(
+										ui,
+										extensions::MenuTarget::Server {
+											guild_id: id.to_string(),
+										},
+									);
+									self.server_menu.invite_item(ui, state, id);
+									self.server_menu.read_item(ui, state, id);
+									ui.separator();
+									self.server_menu.settings_item(ui, state, id);
+									self.server_menu.notifications_item(ui, state, id);
+									self.server_menu.privacy_item(ui, state, id);
+									self.server_menu.leave_item(ui, state, id);
+									crate::extensions_ui::context_menu_bottom(
+										ui,
+										&[extensions::MenuTarget::Server {
+											guild_id: id.to_string(),
+										}],
+									);
+									ui.separator();
+									self.server_menu.copy_id_item(ui, id);
+								});
+							}
+							ui.add_space(4.0);
+						}
+					});
+				if let Some(id) = selected
+					&& let Some(command) = state.select_guild(id)
+				{
+					commands.push(command);
+				}
+			});
+	}
+
 	pub(super) fn folder_editor_open(&self) -> bool {
 		self.folder_ui.editor.is_some()
 	}
@@ -506,8 +719,19 @@ impl MessagingUi {
 		let mut mentions_above = None;
 		let mut mentions_below = None;
 		let mention_destination = self.folder_ui.mention_destination.take();
+		let better_folders =
+			crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::BetterFolders);
 		for index in 0..self.folder_ui.rows.len() {
 			let (item, group) = self.folder_ui.rows[index];
+			// BetterFolders moves an open folder's servers out of the rail into their own column.
+			if better_folders
+				&& matches!(item, Item::Server(_))
+				&& let Some((folder, _)) = group
+				&& (self.folder_ui.expanded.contains(&folder)
+					|| self.folder_ui.closing.contains(&folder))
+			{
+				continue;
+			}
 			if let Item::Folder(id) = item {
 				let open = self.folder_ui.expanded.contains(&id);
 				openness = (

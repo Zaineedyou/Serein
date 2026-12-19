@@ -91,6 +91,7 @@ pub struct TimelineView {
 	pub(super) quick_delete: Option<(Id, Id)>,
 	pub(super) clear_embeds: Option<(Id, Id)>,
 	pub(super) clear_embeds_direct: Option<(Id, Id)>,
+	pub(super) clear_edit_history: Option<Id>,
 	pub(super) channel_reference: Option<Id>,
 	pub(super) channel_reference_load: Option<Id>,
 	pub(super) pending_channel_reference: Option<Id>,
@@ -182,6 +183,8 @@ pub struct TimelineView {
 	rows: Vec<(Id, f32)>,
 	/// A measured row settled since the last pass; apply its height without rebuilding rows.
 	heights_changed: bool,
+	/// MessageSelect: messages checked off this visit, in the current conversation.
+	select_picked: BTreeSet<Id>,
 	revision: u64,
 	layout_fingerprint: u64,
 	/// Whether the last layout left out blocked users' messages.
@@ -2283,7 +2286,7 @@ fn message_actions(
 			crate::extensions_ui::MessageTarget,
 		)>,
 	),
-	actions: (bool, bool, bool, bool, bool),
+	actions: (bool, bool, bool, bool, bool, bool),
 	selection: (
 		Option<&mut Option<Id>>,
 		Option<&mut Option<Id>>,
@@ -2291,7 +2294,7 @@ fn message_actions(
 	),
 	editing: (&mut Option<(Id, Id, String)>, &mut bool),
 	deleting: &mut Option<(Id, Id)>,
-	clearing: (&mut Option<(Id, Id)>, &mut Option<(Id, Id)>),
+	clearing: (&mut Option<(Id, Id)>, &mut Option<(Id, Id)>, &mut Option<Id>),
 	pin: (bool, bool, &mut Option<(Id, Id, bool)>),
 	thread: (bool, &mut Option<(Id, Id)>),
 	forward: (bool, &mut Option<Id>),
@@ -2305,8 +2308,8 @@ fn message_actions(
 ) {
 	let (mark_read, mark_unread, reply) = selection;
 	let (editing, edit_started) = editing;
-	let (own, can_reply, can_edit, can_delete, can_clear_embeds) = actions;
-	let (clear_embeds, clear_embeds_direct) = clearing;
+	let (own, can_reply, can_edit, can_delete, can_clear_embeds, can_clear_history) = actions;
+	let (clear_embeds, clear_embeds_direct, clear_edit_history) = clearing;
 	let (can_pin, pinned, pin_request) = pin;
 	let (can_thread, thread_request) = thread;
 	let copy_selection = crate::select::menu_copy(
@@ -2495,6 +2498,16 @@ fn message_actions(
 				.clicked()
 		{
 			*deleting = Some((message.channel, message.id));
+			ui.close();
+		}
+		if can_clear_history
+			&& ui
+				.button(crate::i18n::translate(
+					"timeline-message-actions-clear-edit-history",
+				))
+				.clicked()
+		{
+			*clear_edit_history = Some(message.id);
 			ui.close();
 		}
 		if context_commands.is_empty() && (catalog_state.0 || catalog_state.2) {
@@ -3189,6 +3202,44 @@ impl TimelineView {
 		session: &mut crate::scroll::Session,
 	) {
 		let width = ui.available_width();
+		let message_select = crate::interface_tweaks::on(
+			ui.ctx(),
+			extensions::InterfaceTweak::MessageSelect,
+		);
+		if message_select {
+			self.select_picked
+				.retain(|id| state.timeline.get_display(*id).is_some());
+			if !self.select_picked.is_empty() {
+				let copy = ui.input(|input| {
+					input.key_pressed(egui::Key::C)
+						&& input.modifiers.command
+						&& !input.modifiers.shift
+				});
+				let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+				let free = ui.ctx().memory(|memory| memory.focused()).is_none()
+					&& !crate::select::has_selection(ui.ctx())
+					&& !egui::Popup::is_any_open(ui.ctx());
+				if copy && free {
+					let text = state
+						.timeline
+						.display_iter()
+						.filter(|message| self.select_picked.contains(&message.id))
+						.map(|message| crate::i18n::message_text(message).into_owned())
+						.collect::<Vec<_>>()
+						.join("\n");
+					if !text.is_empty() {
+						ui.ctx().copy_text(text);
+					}
+				}
+				if escape && free {
+					self.select_picked.clear();
+				}
+			}
+		} else if !self.select_picked.is_empty() {
+			self.select_picked.clear();
+		}
+		let select_mode = message_select
+			&& ui.input(|input| input.modifiers.ctrl && input.modifiers.shift);
 		// Escape's request is for this paint only; a loading or hidden view drops it.
 		let escaped = self
 			.present_requested
@@ -4988,6 +5039,34 @@ impl TimelineView {
 													self.alternative_toggle = Some(id);
 												}
 											}
+											if crate::interface_tweaks::on(
+												ui.ctx(),
+												extensions::InterfaceTweak::MessageLoggerEdits,
+											)
+											{
+												let history = state.timeline.edit_history(id);
+												for past in history {
+													egui::Frame::NONE
+														.inner_margin(egui::Margin {
+															left: 8,
+															..Default::default()
+														})
+														.show(ui, |ui| {
+															ui.add(
+																egui::Label::new(
+																	RichText::new(format!("(edited) {}", past.content))
+																		.size(13.0)
+																		.italics()
+																		.color(colors.muted),
+																)
+																.wrap(),
+															);
+														});
+												}
+												if !history.is_empty() {
+													ui.add_space(2.0);
+												}
+											}
 											if message.forwarded {
 												ui.label(
 													RichText::new(crate::i18n::translate(
@@ -6365,6 +6444,8 @@ impl TimelineView {
 							}
 							let can_clear_embeds =
 								!message.unsupported && state.can_clear_embeds(message.channel, id);
+							let can_clear_history =
+								!state.timeline.edit_history(id).is_empty();
 							if state.selected == Some(message.channel)
 								&& (!state.application_commands_cover(message.channel)
 									|| state.application_commands.stale)
@@ -6380,7 +6461,7 @@ impl TimelineView {
 									&self.extension_actions,
 									&mut self.extension_request,
 								),
-								(own, can_reply, can_edit, can_delete, can_clear_embeds),
+								(own, can_reply, can_edit, can_delete, can_clear_embeds, can_clear_history),
 								(
 									can_mark_read.then_some(&mut self.mark_read),
 									can_mark_unread.then_some(&mut self.mark_unread),
@@ -6388,7 +6469,11 @@ impl TimelineView {
 								),
 								(editing, &mut self.edit_started),
 								deleting,
-								(&mut self.clear_embeds, &mut self.clear_embeds_direct),
+								(
+									&mut self.clear_embeds,
+									&mut self.clear_embeds_direct,
+									&mut self.clear_edit_history,
+								),
 								(
 									can_pin,
 									state.is_pinned(message.channel, id),
@@ -6445,6 +6530,47 @@ impl TimelineView {
 						);
 					}
 				});
+				if message_select && index >= anchor {
+					let rect = row.response.rect;
+					let picked = self.select_picked.contains(&id);
+					if picked {
+						ui.painter().rect_filled(
+							rect,
+							0.0,
+							crate::design::row_highlight(ui, crate::design::palette(ui).accent, 0.12),
+						);
+					}
+					if select_mode {
+						let colors = crate::design::palette(ui);
+						let center = egui::pos2(rect.left() + 14.0, rect.top() + 16.0);
+						ui.painter().circle_filled(
+							center,
+							8.0,
+							if picked { colors.accent } else { colors.raised },
+						);
+						ui.painter().circle_stroke(
+							center,
+							8.0,
+							egui::Stroke::new(
+								1.5,
+								if picked { colors.accent } else { colors.muted },
+							),
+						);
+						let click = ui.interact(
+							rect,
+							ui.id().with(("message-select", id.0)),
+							egui::Sense::click(),
+						);
+						if click.clicked() {
+							if picked {
+								self.select_picked.remove(&id);
+							} else {
+								self.select_picked.insert(id);
+							}
+							ui.ctx().request_repaint();
+						}
+					}
+				}
 				if self.observe_shown
 					&& !deleted
 					&& !message.ephemeral
@@ -8690,11 +8816,11 @@ mod tests {
 					message_actions(
 						egui::Popup::menu(&menu),
 						(&message, None, &[], &mut None),
-						(true, true, true, true, false),
+						(true, true, true, true, false, false),
 						(None, None, &mut None),
 						(&mut None, &mut false),
 						&mut None,
-						(&mut None, &mut None),
+						(&mut None, &mut None, &mut None),
 						(false, false, &mut None),
 						(false, &mut None),
 						(false, &mut None),
@@ -8826,11 +8952,11 @@ mod tests {
 						message_actions(
 							egui::Popup::menu(&menu),
 							(&message, None, &[], &mut None),
-							(own, true, true, can_delete, clear_available),
+							(own, true, true, can_delete, clear_available, false),
 							(None, None, &mut reply),
 							(&mut editing, &mut edit_started),
 							&mut deleting,
-							(&mut clear_embeds, &mut clear_embeds_direct),
+							(&mut clear_embeds, &mut clear_embeds_direct, &mut None),
 							(false, false, &mut None),
 							(own, &mut thread_request),
 							(false, &mut None),
