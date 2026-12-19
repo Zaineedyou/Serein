@@ -1117,7 +1117,7 @@ mod linux_processes {
 			let tree = process_tree();
 			assert_eq!(tree.first().unwrap().pid, std::process::id());
 			assert!(tree[0].name.len() <= 64);
-			assert!(working_set_bytes() > 0);
+			assert!(crate::working_set_bytes() > 0);
 		}
 	}
 }
