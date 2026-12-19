@@ -1,0 +1,20 @@
+{
+  "api_version": 1,
+  "id": "better-folders",
+  "name": "BetterFolders",
+  "version": "1.0.0",
+  "author": "Serein contributors",
+  "license": "MIT OR Apache-2.0",
+  "source": "https://github.com/Zaineedyou/Serein",
+  "kind": "plugin",
+  "capabilities": [
+    "interface_tweaks"
+  ],
+  "actions": [
+    {
+      "id": "activate",
+      "label": "Show an open folder's servers in a column beside the server list.",
+      "surface": "activation"
+    }
+  ]
+}

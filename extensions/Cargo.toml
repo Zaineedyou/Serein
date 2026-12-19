@@ -21,6 +21,15 @@ members = [
 	"plugins/typing-indicator",
 	"plugins/read-all-notifications-button",
 	"plugins/game-activity-toggle",
+	"plugins/device-spoof-android",
+	"plugins/device-spoof-ios",
+	"plugins/device-spoof-windows",
+	"plugins/device-spoof-macos",
+	"plugins/device-spoof-linux",
+	"plugins/better-folders",
+	"plugins/fake-nitro",
+	"plugins/message-logger-edits",
+	"plugins/message-select",
 ]
 resolver = "3"
 

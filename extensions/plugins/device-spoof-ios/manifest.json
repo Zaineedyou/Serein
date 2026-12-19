@@ -1,0 +1,20 @@
+{
+  "api_version": 1,
+  "id": "device-spoof-ios",
+  "name": "DeviceSpoofIos",
+  "version": "1.0.0",
+  "author": "Serein contributors",
+  "license": "MIT OR Apache-2.0",
+  "source": "https://github.com/Zaineedyou/Serein",
+  "kind": "plugin",
+  "capabilities": [
+    "interface_tweaks"
+  ],
+  "actions": [
+    {
+      "id": "activate",
+      "label": "Present to Discord as an iPhone from the next gateway connection.",
+      "surface": "activation"
+    }
+  ]
+}

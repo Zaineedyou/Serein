@@ -17,6 +17,14 @@ dependencies = [
 ]
 
 [[package]]
+package]]
+name = "better-folders"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
 name = "better-nsfw-tag"
 version = "1.0.0"
 dependencies = [
@@ -47,6 +55,46 @@ dependencies = [
 ]
 
 [[package]]
+package]]
+name = "device-spoof-android"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "device-spoof-ios"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "device-spoof-windows"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "device-spoof-macos"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "device-spoof-linux"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -65,6 +113,14 @@ dependencies = [
  "serde_json",
  "serein-extension-sdk",
  "url",
+]
+
+[[package]]
+package]]
+name = "fake-nitro"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
 ]
 
 [[package]]
@@ -207,6 +263,22 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "message-delete-protector"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "message-logger-edits"
+version = "1.0.0"
+dependencies = [
+ "serein-extension-sdk",
+]
+
+[[package]]
+package]]
+name = "message-select"
 version = "1.0.0"
 dependencies = [
  "serein-extension-sdk",
