@@ -27,6 +27,7 @@ fn ready(state: &mut State) {
 					user_limit: None,
 					bitrate: None,
 					slowmode: 0,
+					nsfw: false,
 					id: Id(id),
 					guild: None,
 					parent_id: None,
