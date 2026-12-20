@@ -481,7 +481,8 @@ impl<'a, A: Applications> Session<'a, A> {
 		let name = self.metadata.as_ref()?.name.clone();
 		let mut value = fields.into_activity(self.application, name).ok()?;
 		if let Some(assets) = value.assets.take() {
-			value.assets = Some(self.resolve(assets).await);
+			let resolved = self.resolve(assets).await;
+			value.assets = (resolved != rpc::Assets::default()).then_some(resolved);
 		}
 		value.validate().ok()?;
 		Some(value)
@@ -501,7 +502,8 @@ impl<'a, A: Applications> Session<'a, A> {
 			.into_activity(self.application, name)
 			.map_err(|_| INVALID)?;
 		if let Some(assets) = value.assets.take() {
-			value.assets = Some(self.resolve(assets).await);
+			let resolved = self.resolve(assets).await;
+			value.assets = (resolved != rpc::Assets::default()).then_some(resolved);
 		}
 		value.validate().map_err(|_| INVALID)?;
 		Ok(value)
@@ -1262,7 +1264,7 @@ mod tests {
 				.await
 				.unwrap()
 				.assets
-				.unwrap();
+				.unwrap_or_default();
 			assert_eq!(assets.large_image.as_deref(), expected, "for {key}");
 		}
 	}
