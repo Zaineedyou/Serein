@@ -818,8 +818,16 @@ impl ScrollArea {
         );
         let mut state = State::load(&ctx, id).unwrap_or_default();
 
+        let explicit_offset = Vec2b::new(offset_x.is_some(), offset_y.is_some());
         state.offset.x = offset_x.unwrap_or(state.offset.x);
         state.offset.y = offset_y.unwrap_or(state.offset.y);
+        for d in 0..2 {
+            if explicit_offset[d] {
+                state.vel[d] = 0.0;
+                state.offset_target[d] = None;
+                state.bounced_this_momentum[d] = false;
+            }
+        }
 
         let show_bars: Vec2b = match scroll_bar_visibility {
             ScrollBarVisibility::AlwaysHidden => Vec2b::FALSE,
@@ -989,6 +997,9 @@ impl ScrollArea {
             let hold_overscroll = fingers_on_trackpad && ui.rect_contains_pointer(inner_rect);
 
             for d in 0..2 {
+                if explicit_offset[d] {
+                    continue;
+                }
                 let physics = &axis_physics[d];
                 if physics.step(&mut state.offset[d], &mut state.vel[d], dt, hold_overscroll) {
                     ctx.request_repaint();
@@ -1000,6 +1011,9 @@ impl ScrollArea {
         // Scroll with an animation if we have a target offset (that hasn't been cleared by the code
         // above).
         for d in 0..2 {
+            if explicit_offset[d] {
+                continue;
+            }
             if let Some(scroll_target) = state.offset_target[d] {
                 state.vel[d] = 0.0;
 

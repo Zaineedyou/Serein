@@ -3509,6 +3509,7 @@ impl TimelineView {
 			self.measured_rows.clear();
 		}
 		let mut offset = None;
+		let mut restored_anchor = None;
 		let mut lead_rows = None;
 		if changed {
 			if content_dimensions_changed {
@@ -3674,6 +3675,7 @@ impl TimelineView {
 			} else {
 				anchor_offset(&self.rows, id, inset)
 			});
+			restored_anchor = Some((id, inset));
 		}
 		self.revision = state.revision;
 		let history_available = state
@@ -6824,6 +6826,12 @@ impl TimelineView {
 			}
 		}
 		if reflow {
+			// A restored anchor belongs to the layout before these measurements. Keep it until
+			// the next pass applies the new heights, instead of rebasing it on this frame's
+			// partly updated rows and losing the reader's message.
+			if !self.following && fold_toggle.is_none() && let Some(anchor) = restored_anchor {
+				self.anchor = Some(anchor);
+			}
 			self.reflow_frames = self.reflow_frames.saturating_add(1);
 			self.consecutive_reflows = self.consecutive_reflows.saturating_add(1);
 			self.heights_changed = true;
