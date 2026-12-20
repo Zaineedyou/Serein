@@ -3675,7 +3675,7 @@ impl TimelineView {
 			} else {
 				anchor_offset(&self.rows, id, inset)
 			});
-			restored_anchor = Some((id, inset));
+			restored_anchor = (!starter_at_top).then_some((id, inset));
 		}
 		self.revision = state.revision;
 		let history_available = state
@@ -6831,6 +6831,10 @@ impl TimelineView {
 			// partly updated rows and losing the reader's message.
 			if !self.following
 				&& fold_toggle.is_none()
+				&& scroll_delta == 0.0
+				&& !ui.input(|input| {
+					input.pointer.any_down() || input.pointer.is_decidedly_dragging()
+				})
 				&& let Some(anchor) = restored_anchor
 			{
 				self.anchor = Some(anchor);
