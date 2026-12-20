@@ -181,6 +181,8 @@ pub struct TimelineView {
 	pub(super) consecutive_reflows: u64,
 	width: f32,
 	rows: Vec<(Id, f32)>,
+	/// A measured row settled since the last pass; apply its height without rebuilding rows.
+	heights_changed: bool,
 	/// MessageSelect: messages checked off this visit, in the current conversation.
 	select_picked: BTreeSet<Id>,
 	revision: u64,
@@ -3477,6 +3479,7 @@ impl TimelineView {
 			self.layout_fingerprint = fingerprint;
 			rows
 		});
+		let heights_changed = std::mem::take(&mut self.heights_changed);
 		let changed = self.revision == u64::MAX
 			|| layout_changed
 			|| self.hidden_blocked != hide_blocked
@@ -3659,15 +3662,18 @@ impl TimelineView {
 				lead_basis += height;
 			}
 			lead_rows = Some(lead_basis);
-			if !self.following
-				&& let Some((id, inset)) = self.anchor
-			{
-				offset = Some(if starter_at_top {
-					0.0
-				} else {
-					anchor_offset(&self.rows, id, inset)
-				});
-			}
+		}
+		// A measured height settles the row set without rebuilding it. Keep an anchored
+		// reader's place across that change, as a full layout pass would.
+		if (changed || heights_changed)
+			&& !self.following
+			&& let Some((id, inset)) = self.anchor
+		{
+			offset = Some(if starter_at_top {
+				0.0
+			} else {
+				anchor_offset(&self.rows, id, inset)
+			});
 		}
 		self.revision = state.revision;
 		let history_available = state
@@ -6811,13 +6817,16 @@ impl TimelineView {
 				.is_none_or(|(old_key, old)| *old_key != key || (*old - height).abs() > 1.0)
 			{
 				self.heights.insert(id, (key, height));
+				if let Ok(index) = self.rows.binary_search_by_key(&id, |(row, _)| *row) {
+					self.rows[index].1 = height;
+				}
 				reflow = true;
 			}
 		}
 		if reflow {
 			self.reflow_frames = self.reflow_frames.saturating_add(1);
 			self.consecutive_reflows = self.consecutive_reflows.saturating_add(1);
-			self.revision = u64::MAX;
+			self.heights_changed = true;
 			let user_scrolling = scroll_delta != 0.0
 				|| session.holding()
 				|| ui.input(|input| {
