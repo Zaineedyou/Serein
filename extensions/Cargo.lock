@@ -17,7 +17,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "better-folders"
 version = "1.0.0"
 dependencies = [
@@ -55,7 +54,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "device-spoof-android"
 version = "1.0.0"
 dependencies = [
@@ -63,7 +61,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "device-spoof-ios"
 version = "1.0.0"
 dependencies = [
@@ -71,7 +68,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "device-spoof-windows"
 version = "1.0.0"
 dependencies = [
@@ -79,7 +75,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "device-spoof-macos"
 version = "1.0.0"
 dependencies = [
@@ -87,7 +82,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "device-spoof-linux"
 version = "1.0.0"
 dependencies = [
@@ -116,7 +110,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "fake-nitro"
 version = "1.0.0"
 dependencies = [
@@ -269,7 +262,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "message-logger-edits"
 version = "1.0.0"
 dependencies = [
@@ -277,7 +269,6 @@ dependencies = [
 ]
 
 [[package]]
-package]]
 name = "message-select"
 version = "1.0.0"
 dependencies = [
