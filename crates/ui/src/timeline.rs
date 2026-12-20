@@ -6829,7 +6829,10 @@ impl TimelineView {
 			// A restored anchor belongs to the layout before these measurements. Keep it until
 			// the next pass applies the new heights, instead of rebasing it on this frame's
 			// partly updated rows and losing the reader's message.
-			if !self.following && fold_toggle.is_none() && let Some(anchor) = restored_anchor {
+			if !self.following
+				&& fold_toggle.is_none()
+				&& let Some(anchor) = restored_anchor
+			{
 				self.anchor = Some(anchor);
 			}
 			self.reflow_frames = self.reflow_frames.saturating_add(1);
