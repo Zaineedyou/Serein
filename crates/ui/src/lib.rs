@@ -4157,7 +4157,7 @@ impl MessagingUi {
 		let mut replacements_skipped = false;
 		let mut replacements_emptied = false;
 		let original_draft = if transformed || clean_links || silent {
-			state.drafts.get(&channel).cloned().map(|original| {
+			state.drafts.get(&channel).cloned().inspect(|original| {
 				let (mut converted, skipped, emptied) = self.outgoing_transform(&original, false);
 				replacements_skipped = skipped;
 				replacements_emptied = emptied;
@@ -4177,7 +4177,6 @@ impl MessagingUi {
 					}
 				}
 				state.drafts.insert(channel, converted);
-				original
 			})
 		} else {
 			None
