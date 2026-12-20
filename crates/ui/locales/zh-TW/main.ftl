@@ -5618,3 +5618,4 @@ process-viewer-serein = Serein
 process-viewer-helper = Helper (embedded browser)
 process-viewer-tooltip = { $name } · { $shared } in RAM · { $commit } reserved · { $handles } open files
 process-viewer-pid-threads = PID { $pid } · { $threads } threads
+timeline-message-actions-clear-edit-history = 刪除編輯歷史
