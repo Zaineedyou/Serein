@@ -280,10 +280,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/always-trust.serein-extension",
-      "sha256": "77f3ab8b6e50eeee9204b055cc59a9a3d7851d6881eca3f6b1db52caf6da42ae",
-      "download_bytes": 261071,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/always-trust.serein-extension",
+      "sha256": "fda199f18ff8e4d9b28f9c8bbe7302e09b10c8545b4112636ef37f6549bf17d9",
+      "download_bytes": 262322,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Opens links to other sites without the external-link confirmation. A link whose text was shortened still asks first."
     },
     {
@@ -334,10 +334,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/better-folders.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/better-folders.serein-extension",
       "sha256": "4f76eb9615a063ee001e83252ecb3433fcb9321982ff3bac4ad93e238cba4508",
       "download_bytes": 262345,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Open folders show their servers in a column beside the server list instead of inline."
     },
     {
@@ -361,10 +361,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/better-nsfw-tag.serein-extension",
-      "sha256": "67b088a39000b0a3f648864a67b89af77555d233ff08dd19cc49d8ad88c4e705",
-      "download_bytes": 261058,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/better-nsfw-tag.serein-extension",
+      "sha256": "5628947e8c7f2ed092982fdf24cd061031b54a85faaa83b555381a2f5b01f6b0",
+      "download_bytes": 262309,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Adds a clear NSFW badge next to age-restricted channels in the channel list."
     },
     {
@@ -499,10 +499,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/device-spoof-android.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/device-spoof-android.serein-extension",
       "sha256": "97bc2520262936c6da18e73e39053473587371117fbe43b8679af41405149f4e",
       "download_bytes": 262363,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Present to Discord as an Android phone from the next gateway connection."
     },
     {
@@ -526,10 +526,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/device-spoof-ios.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/device-spoof-ios.serein-extension",
       "sha256": "48d35e4ab75b99347830778bd3494e122ee700fbcf61b686f4520a353a018f20",
       "download_bytes": 262348,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Present to Discord as an iPhone from the next gateway connection."
     },
     {
@@ -553,10 +553,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/device-spoof-linux.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/device-spoof-linux.serein-extension",
       "sha256": "9a3d29a303912d81ae939b5d97d64fa306f90d3dc0ed657c54a2f9448986225b",
       "download_bytes": 262353,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Present to Discord as a Linux PC from the next gateway connection."
     },
     {
@@ -580,10 +580,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/device-spoof-macos.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/device-spoof-macos.serein-extension",
       "sha256": "c98700e751f55cef7ca2a4bded4c45d62e881fb0e33162d9c5a61d230ae54bfd",
       "download_bytes": 262348,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Present to Discord as a Mac from the next gateway connection."
     },
     {
@@ -607,10 +607,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/device-spoof-windows.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/device-spoof-windows.serein-extension",
       "sha256": "73ef8d3d584450191d71d03e4aece4fee73bbaa37e6af7e19988854ab13d4d57",
       "download_bytes": 262359,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Present to Discord as a Windows PC from the next gateway connection."
     },
     {
@@ -677,10 +677,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/fake-nitro.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/fake-nitro.serein-extension",
       "sha256": "87ff777dccc2419d3bea73e4d15f65f037b5bd584a28a0f26c00635bc8cf92cc",
       "download_bytes": 262338,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Custom emoji and stickers you cannot use in the current conversation go out as links to their CDN pictures; typed emoji markup is converted too."
     },
     {
@@ -704,10 +704,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/game-activity-toggle.serein-extension",
-      "sha256": "e396f558fe1ce1b99b492d533bc77bb007d8a7dd403efd17c8cd9e61e9d42fe4",
-      "download_bytes": 261068,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/game-activity-toggle.serein-extension",
+      "sha256": "f71024959b941df80a6671e1e07945a3cfec2aabc2df5019cfce5b4357d0a269",
+      "download_bytes": 262319,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Adds a button in the user panel to quickly toggle sharing your game activity."
     },
     {
@@ -762,10 +762,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/message-logger-edits.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/message-logger-edits.serein-extension",
       "sha256": "7e8e5efa7c2d263e5364676d1cb8716437c6ce4d60dfeb08e68781cd0f2307d6",
       "download_bytes": 262349,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Edited messages keep their earlier versions for this session, shown inline and removable from the message menu."
     },
     {
@@ -789,10 +789,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/message-select.serein-extension",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/message-select.serein-extension",
       "sha256": "64d369c900685e6768fe7511b74c01319547aab5ac8ba96d5a912a7f135618a8",
       "download_bytes": 262327,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Hold Ctrl+Shift and click messages to check them off, then press Ctrl+C to copy them; Esc clears the selection."
     },
     {
@@ -816,10 +816,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/no-reply-mention.serein-extension",
-      "sha256": "09fed75a4bd2cdbcc3955f46c1ac538b99583238cf5e56ea977dff7362725a0b",
-      "download_bytes": 261061,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/no-reply-mention.serein-extension",
+      "sha256": "0a78d3abd67d38897669c135852ba40b146398b32ca4ab12358f44080342b789",
+      "download_bytes": 262312,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Replies start with the mention switch off, so they do not ping the author unless you turn it back on."
     },
     {
@@ -889,10 +889,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/read-all-notifications-button.serein-extension",
-      "sha256": "733369903e55353549b6df76755ea74c61b8b19b9c074f66e31454352eab93a2",
-      "download_bytes": 261086,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/read-all-notifications-button.serein-extension",
+      "sha256": "bb883a6916b625283a1618ccd7ef9b0cc0091d4063eefd1fa4f550bc5d7e0e2a",
+      "download_bytes": 262337,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Adds a Read All button under Home that marks every server and direct message as read at once."
     },
     {
@@ -943,10 +943,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/silent-message-toggle.serein-extension",
-      "sha256": "439be73bf30a933f52cb7a0ae336360d6ae48bb1c5a1da25d243d07d9b5892bc",
-      "download_bytes": 261064,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/silent-message-toggle.serein-extension",
+      "sha256": "84e834c7a4f68f317d35b712b02909d378719207bb06d2abbe6a99c7fc3c5a2d",
+      "download_bytes": 262315,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Sends your messages silently with no notification sound or push, like starting them with @silent."
     },
     {
@@ -970,10 +970,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/stay-online.serein-extension",
-      "sha256": "50c323cdb533d5d46ca9cdf60128c1e5b21bc504c3177b13ea9108bf56ae6f25",
-      "download_bytes": 261053,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/stay-online.serein-extension",
+      "sha256": "d8c6709fd1cce583812d99b463d8556f2979fc4bba823d68690ecd36da753428",
+      "download_bytes": 262304,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Never go idle or AFK while connected, however long the client is untouched."
     },
     {
@@ -1064,10 +1064,10 @@
           }
         ]
       },
-      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/4f8bfc73a7deec0ca0beb5a93e632e6aeab36523/extensions/plugins/packages/typing-indicator.serein-extension",
-      "sha256": "4bc9f4b4cc41dd7fb509207d438caf81a17aeb961e68e4e982588d8406e17f03",
-      "download_bytes": 261069,
-      "source_commit": "4f8bfc73a7deec0ca0beb5a93e632e6aeab36523",
+      "release_url": "https://raw.githubusercontent.com/Zaineedyou/Serein/3c26df1ab2a656f07a9543967016d8a209919c19/extensions/plugins/packages/typing-indicator.serein-extension",
+      "sha256": "bd5a42c357b402929a90d1759ff40ecdc40c5f8e5e2ace8219338052ad38ee0c",
+      "download_bytes": 262320,
+      "source_commit": "3c26df1ab2a656f07a9543967016d8a209919c19",
       "description": "Shows typing dots beside channels in the channel list while someone is typing in them."
     },
     {
