@@ -6529,48 +6529,46 @@ impl TimelineView {
 							),
 						);
 					}
-				});
-				if message_select && index >= anchor {
-					let rect = row.response.rect;
-					let picked = self.select_picked.contains(&id);
-					if picked {
-						ui.painter().rect_filled(
-							rect,
-							0.0,
-							crate::design::row_highlight(ui, crate::design::palette(ui).accent, 0.12),
-						);
-					}
-					if select_mode {
-						let colors = crate::design::palette(ui);
-						let center = egui::pos2(rect.left() + 14.0, rect.top() + 16.0);
-						ui.painter().circle_filled(
-							center,
-							8.0,
-							if picked { colors.accent } else { colors.raised },
-						);
-						ui.painter().circle_stroke(
-							center,
-							8.0,
-							egui::Stroke::new(
-								1.5,
-								if picked { colors.accent } else { colors.muted },
-							),
-						);
-						let click = ui.interact(
-							rect,
-							ui.id().with(("message-select", id.0)),
-							egui::Sense::click(),
-						);
-						if click.clicked() {
-							if picked {
-								self.select_picked.remove(&id);
-							} else {
-								self.select_picked.insert(id);
+					if message_select && index >= anchor {
+						let picked = self.select_picked.contains(&id);
+						if picked {
+							ui.painter().rect_filled(
+								rect,
+								0.0,
+								crate::design::row_highlight(ui, colors.accent, 0.12),
+							);
+						}
+						if select_mode {
+							let center = egui::pos2(rect.left() + 14.0, rect.top() + 16.0);
+							ui.painter().circle_filled(
+								center,
+								8.0,
+								if picked { colors.accent } else { colors.raised },
+							);
+							ui.painter().circle_stroke(
+								center,
+								8.0,
+								egui::Stroke::new(
+									1.5,
+									if picked { colors.accent } else { colors.muted },
+								),
+							);
+							let click = ui.interact(
+								rect,
+								ui.scope_id().with(("message-select", id.0)),
+								egui::Sense::click(),
+							);
+							if click.clicked() {
+								if picked {
+									self.select_picked.remove(&id);
+								} else {
+									self.select_picked.insert(id);
+								}
+								ui.ctx().request_repaint();
 							}
-							ui.ctx().request_repaint();
 						}
 					}
-				}
+				});
 				if self.observe_shown
 					&& !deleted
 					&& !message.ephemeral

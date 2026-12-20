@@ -496,7 +496,7 @@ impl MessagingUi {
 								.iter()
 								.copied()
 								.filter(|id| state.guild(*id).is_some())
-								.collect(),
+								.collect::<Vec<_>>(),
 						)
 					})
 					.filter(|folder| !folder.3.is_empty())
