@@ -445,7 +445,9 @@ impl MessagingUi {
 	pub(super) fn has_folder_column(&self, state: &State) -> bool {
 		state.guild_folders.as_ref().is_some_and(|settings| {
 			settings.folders.iter().any(|folder| {
-				folder.id.is_some_and(|id| self.folder_ui.expanded.contains(&id))
+				folder
+					.id
+					.is_some_and(|id| self.folder_ui.expanded.contains(&id))
 					&& folder.guild_ids.iter().any(|id| state.guild(*id).is_some())
 			})
 		})
@@ -529,9 +531,7 @@ impl MessagingUi {
 				let mut selected = None;
 				egui::ScrollArea::vertical()
 					.id_salt("better-folders-scroll")
-					.scroll_bar_visibility(
-						egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-					)
+					.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
 					.auto_shrink([false, false])
 					.show(ui, |ui| {
 						for (folder_id, name, rgb, guilds) in &folders {
@@ -539,10 +539,7 @@ impl MessagingUi {
 								.guild_folders
 								.as_ref()
 								.and_then(|settings| {
-									settings
-										.folders
-										.iter()
-										.find(|f| f.id == Some(*folder_id))
+									settings.folders.iter().find(|f| f.id == Some(*folder_id))
 								})
 								.cloned();
 							let tint = Color32::from_rgb(
@@ -550,10 +547,8 @@ impl MessagingUi {
 								(*rgb >> 8) as u8,
 								*rgb as u8,
 							);
-							let (rect, header) = ui.allocate_exact_size(
-								egui::Vec2::splat(RAIL_TILE),
-								Sense::click(),
-							);
+							let (rect, header) = ui
+								.allocate_exact_size(egui::Vec2::splat(RAIL_TILE), Sense::click());
 							if let Some(folder) = &folder {
 								paint_folder_tile(
 									ui,
@@ -579,13 +574,8 @@ impl MessagingUi {
 										extensions::InterfaceTweak::SingleOpenFolder,
 									),
 								);
-								self.expanded_folders = self
-									.folder_ui
-									.expanded
-									.iter()
-									.copied()
-									.take(256)
-									.collect();
+								self.expanded_folders =
+									self.folder_ui.expanded.iter().copied().take(256).collect();
 							}
 							for &id in guilds {
 								let Some(guild) = state.guild(id).cloned() else {
@@ -606,9 +596,7 @@ impl MessagingUi {
 									response.hovered() || response.has_focus(),
 									unread,
 								);
-								if call_guild == Some(id)
-									|| self.rail_cache.guild_voice(id)
-								{
+								if call_guild == Some(id) || self.rail_cache.guild_voice(id) {
 									voice_badge(ui, response.rect, call_guild == Some(id));
 								}
 								rail_badge(ui, response.id, response.rect, count, colors.base);

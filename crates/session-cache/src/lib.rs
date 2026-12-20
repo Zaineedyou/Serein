@@ -588,7 +588,9 @@ impl Timeline {
 		self.edit_bytes += past.content.len();
 		history.push(past);
 		// Stay inside the session budget by dropping the oldest histories first.
-		while self.edit_bytes > MAX_EDIT_BYTES || self.edits.values().map(Vec::len).sum::<usize>() > MAX_EDITS {
+		while self.edit_bytes > MAX_EDIT_BYTES
+			|| self.edits.values().map(Vec::len).sum::<usize>() > MAX_EDITS
+		{
 			let Some(key) = self.edits.keys().next().copied() else {
 				break;
 			};

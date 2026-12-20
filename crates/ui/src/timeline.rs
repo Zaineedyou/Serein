@@ -2294,7 +2294,11 @@ fn message_actions(
 	),
 	editing: (&mut Option<(Id, Id, String)>, &mut bool),
 	deleting: &mut Option<(Id, Id)>,
-	clearing: (&mut Option<(Id, Id)>, &mut Option<(Id, Id)>, &mut Option<Id>),
+	clearing: (
+		&mut Option<(Id, Id)>,
+		&mut Option<(Id, Id)>,
+		&mut Option<Id>,
+	),
 	pin: (bool, bool, &mut Option<(Id, Id, bool)>),
 	thread: (bool, &mut Option<(Id, Id)>),
 	forward: (bool, &mut Option<Id>),
@@ -3202,10 +3206,8 @@ impl TimelineView {
 		session: &mut crate::scroll::Session,
 	) {
 		let width = ui.available_width();
-		let message_select = crate::interface_tweaks::on(
-			ui.ctx(),
-			extensions::InterfaceTweak::MessageSelect,
-		);
+		let message_select =
+			crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::MessageSelect);
 		if message_select {
 			self.select_picked
 				.retain(|id| state.timeline.get_display(*id).is_some());
@@ -3238,8 +3240,8 @@ impl TimelineView {
 		} else if !self.select_picked.is_empty() {
 			self.select_picked.clear();
 		}
-		let select_mode = message_select
-			&& ui.input(|input| input.modifiers.ctrl && input.modifiers.shift);
+		let select_mode =
+			message_select && ui.input(|input| input.modifiers.ctrl && input.modifiers.shift);
 		// Escape's request is for this paint only; a loading or hidden view drops it.
 		let escaped = self
 			.present_requested
@@ -5042,8 +5044,7 @@ impl TimelineView {
 											if crate::interface_tweaks::on(
 												ui.ctx(),
 												extensions::InterfaceTweak::MessageLoggerEdits,
-											)
-											{
+											) {
 												let history = state.timeline.edit_history(id);
 												for past in history {
 													egui::Frame::NONE
@@ -5054,10 +5055,13 @@ impl TimelineView {
 														.show(ui, |ui| {
 															ui.add(
 																egui::Label::new(
-																	RichText::new(format!("(edited) {}", past.content))
-																		.size(13.0)
-																		.italics()
-																		.color(colors.muted),
+																	RichText::new(format!(
+																		"(edited) {}",
+																		past.content
+																	))
+																	.size(13.0)
+																	.italics()
+																	.color(colors.muted),
 																)
 																.wrap(),
 															);
@@ -6444,8 +6448,7 @@ impl TimelineView {
 							}
 							let can_clear_embeds =
 								!message.unsupported && state.can_clear_embeds(message.channel, id);
-							let can_clear_history =
-								!state.timeline.edit_history(id).is_empty();
+							let can_clear_history = !state.timeline.edit_history(id).is_empty();
 							if state.selected == Some(message.channel)
 								&& (!state.application_commands_cover(message.channel)
 									|| state.application_commands.stale)
@@ -6461,7 +6464,14 @@ impl TimelineView {
 									&self.extension_actions,
 									&mut self.extension_request,
 								),
-								(own, can_reply, can_edit, can_delete, can_clear_embeds, can_clear_history),
+								(
+									own,
+									can_reply,
+									can_edit,
+									can_delete,
+									can_clear_embeds,
+									can_clear_history,
+								),
 								(
 									can_mark_read.then_some(&mut self.mark_read),
 									can_mark_unread.then_some(&mut self.mark_unread),

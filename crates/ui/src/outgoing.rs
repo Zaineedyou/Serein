@@ -1386,7 +1386,11 @@ pub(crate) fn fake_emojis(
 			out.push(' ');
 		}
 		out.push_str(&link);
-		if content[end..].chars().next().is_some_and(|c| !c.is_whitespace()) {
+		if content[end..]
+			.chars()
+			.next()
+			.is_some_and(|c| !c.is_whitespace())
+		{
 			out.push(' ');
 		}
 		last = end;

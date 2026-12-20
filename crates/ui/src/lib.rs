@@ -4162,8 +4162,7 @@ impl MessagingUi {
 				replacements_skipped = skipped;
 				replacements_emptied = emptied;
 				if fake_nitro
-					&& let Some(rewritten) =
-						self.fake_nitro_transform(state, channel, &converted)
+					&& let Some(rewritten) = self.fake_nitro_transform(state, channel, &converted)
 				{
 					converted = rewritten;
 				}
@@ -6674,7 +6673,9 @@ impl MessagingUi {
 		let navigation = egui::Panel::left("navigation")
 			.resizable(true)
 			.show_separator_line(!design::has_window_background(ui))
-			.default_size(rail_width + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
+			.default_size(
+				rail_width + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max),
+			)
 			.size_range(rail_width + 190.0..=rail_width + sidebar_max)
 			.frame(
 				egui::Frame::new()
