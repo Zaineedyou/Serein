@@ -75,6 +75,39 @@ pub(crate) fn bundled_tweak(id: &str, sha256: &str) -> Option<(&'static [u8], Ma
 	None
 }
 
+/// A bundled Altair tweak as the Extensions page lists it, whether enabled or not.
+pub(crate) struct BundledTweak {
+	pub bytes: &'static [u8],
+	pub manifest: Manifest,
+	pub sha256: String,
+}
+
+/// Built-in tweaks behave like Altair's RenCord plugins: they live in one device scope
+/// rather than an account's extension folder, so they work before READY and offline.
+pub(crate) fn is_bundled_tweak(id: &str) -> bool {
+	BUNDLED_TWEAKS.iter().any(|bytes| {
+		extensions::parse_package(bytes).is_ok_and(|package| package.manifest.id == id)
+	})
+}
+
+pub(crate) fn bundled_tweaks() -> Vec<BundledTweak> {
+	BUNDLED_TWEAKS
+		.iter()
+		.filter_map(|bytes| {
+			let package = extensions::parse_package(bytes).ok()?;
+			Some(BundledTweak {
+				bytes,
+				manifest: package.manifest,
+				sha256: digest(bytes),
+			})
+		})
+		.collect()
+}
+
+fn tweak_scope(root: &Path) -> PathBuf {
+	root.join("tweaks")
+}
+
 fn disabled_ids(parent: &Path) -> Vec<String> {
 	fs::read(parent.join("disabled.json"))
 		.ok()
@@ -110,8 +143,8 @@ const DEFAULT_DISABLED_TWEAKS: &[&str] = &[
 	"no-reply-mention",
 ];
 
-fn ensure_bundled_tweaks(root: &Path, account: &str, gate: &Gate) -> Result<(), String> {
-	let parent = scope(root, ExtensionKind::Plugin, Some(account))?;
+fn ensure_bundled_tweaks(root: &Path, gate: &Gate) -> Result<(), String> {
+	let parent = tweak_scope(root);
 	if !parent.join("disabled.json").exists() {
 		fs::create_dir_all(&parent).map_err(|_| "Cannot create extension directory")?;
 		let bytes = serde_json::to_vec(DEFAULT_DISABLED_TWEAKS)
@@ -133,7 +166,7 @@ fn ensure_bundled_tweaks(root: &Path, account: &str, gate: &Gate) -> Result<(), 
 			sha256: digest(bytes),
 			download_bytes: bytes.len() as u64,
 		};
-		install_stored(root, stored, Some(account), gate)?;
+		install_stored(root, stored, None, gate)?;
 	}
 	// The UI selects the spoof with this priority; keeping every other variant installed
 	// leaves the saved account with a fingerprint the user did not choose.
@@ -974,9 +1007,7 @@ fn run(root: &Path, job: Job, gate: &Gate) -> Result<Event, String> {
 			})
 		}
 		Job::Load { account } => {
-			if let Some(account) = account.as_deref() {
-				ensure_bundled_tweaks(root, account, gate)?;
-			}
+			ensure_bundled_tweaks(root, gate)?;
 			Ok(Event::Loaded {
 				catalog: read_bounded(&root.join("catalog.json"), MAX_CATALOG)
 					.ok()
@@ -1013,8 +1044,12 @@ fn run(root: &Path, job: Job, gate: &Gate) -> Result<Event, String> {
 			account,
 		} => enable(root, *source, grants, account.as_deref(), gate).map(Event::Enabled),
 		Job::Disable { id, kind, account } => {
-			let scope = scope(root, kind, account.as_deref())?;
-			disable(&scope, &id, gate)?;
+			let parent = if kind == ExtensionKind::Plugin && is_bundled_tweak(&id) {
+				tweak_scope(root)
+			} else {
+				scope(root, kind, account.as_deref())?
+			};
+			disable(&parent, &id, gate)?;
 			Ok(Event::Disabled(id))
 		}
 		Job::Invoke {
@@ -1022,12 +1057,16 @@ fn run(root: &Path, job: Job, gate: &Gate) -> Result<Event, String> {
 			account,
 			mut invocation,
 		} => {
-			let directory = scope(
-				root,
-				ExtensionKind::Plugin,
-				(!account.is_empty()).then_some(account.as_str()),
-			)?
-			.join(&id);
+			let directory = if is_bundled_tweak(&id) {
+				tweak_scope(root).join(&id)
+			} else {
+				scope(
+					root,
+					ExtensionKind::Plugin,
+					(!account.is_empty()).then_some(account.as_str()),
+				)?
+				.join(&id)
+			};
 			if directory.with_extension("disabled").exists() {
 				return Err("Plugin is disabled".into());
 			}
@@ -1289,6 +1328,9 @@ fn manifest_scope(
 	account: Option<&str>,
 ) -> Result<PathBuf, String> {
 	manifest.validate().map_err(|error| error.to_string())?;
+	if manifest.kind == ExtensionKind::Plugin && is_bundled_tweak(&manifest.id) {
+		return Ok(tweak_scope(root));
+	}
 	if manifest.kind == ExtensionKind::Plugin && account.is_none() {
 		return Err("Select an account before enabling plugins".into());
 	}
@@ -1327,7 +1369,11 @@ fn load(
 	gate: &Gate,
 ) -> Result<Vec<InstalledExtension>, String> {
 	cleanup(&root.join("accounts"), MAX_ACCOUNTS * 4 + 1, gate)?;
-	let mut scopes = vec![(root.join("themes"), ExtensionKind::Theme)];
+	let tweaks = tweak_scope(root);
+	let mut scopes = vec![
+		(root.join("themes"), ExtensionKind::Theme),
+		(tweaks.clone(), ExtensionKind::Plugin),
+	];
 	if let Some(account) = account {
 		scopes.push((
 			scope(root, ExtensionKind::Plugin, Some(account))?,
@@ -1336,6 +1382,7 @@ fn load(
 	}
 	let mut installed = Vec::new();
 	for (parent, kind) in scopes {
+		let shared_tweaks = kind == ExtensionKind::Plugin && parent == tweaks;
 		let cleanup_error = cleanup(&parent, MAX_SCOPE_RECOVERY_ENTRIES, gate).err();
 		let mut active_theme = None;
 		if kind == ExtensionKind::Theme && parent.join("active.json").exists() {
@@ -1363,6 +1410,10 @@ fn load(
 			{
 				let id = entry.file_name().to_string_lossy().into_owned();
 				valid_id(&id)?;
+				if kind == ExtensionKind::Plugin && !shared_tweaks && is_bundled_tweak(&id) {
+					// Old per-account copies of built-in tweaks do not duplicate the shared ones.
+					continue;
+				}
 				let package_path = entry.path().join("package.json");
 				if !package_path.exists() {
 					remove_owned_directory(&entry.path())?;

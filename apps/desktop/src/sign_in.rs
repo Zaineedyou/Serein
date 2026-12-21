@@ -89,6 +89,7 @@ impl Desktop {
 		let secret = Arc::new(secret);
 		self.pending_save = save.then(|| secret.clone());
 		self.pending_account_save = Some(secret.clone());
+		self.session_account = known.or(hint);
 		self.connection = Some(connection::Connection::start(
 			self.runtime.handle(),
 			secret,
@@ -188,7 +189,14 @@ impl Desktop {
 		self.connection = None;
 		self.pending_save = None;
 		self.pending_account_save = None;
-		let old_account = self.state.user.as_ref().filter(|_| !was_demo).map(|u| u.id);
+		let old_account = self
+			.state
+			.user
+			.as_ref()
+			.filter(|_| !was_demo)
+			.map(|u| u.id)
+			.or_else(|| self.session_account.take());
+		self.session_account = None;
 		if !intent.forgets() {
 			// A switched-away account opens from where it was left when it returns.
 			self.save_startup_snapshot();
@@ -338,6 +346,60 @@ impl Desktop {
 		} else {
 			self.cache_error = true;
 			self.cache_status = "Could not queue local account data removal";
+		}
+	}
+	/// Removes the account whose session Discord ended, like Altair's `accounts.forget`:
+	/// its saved login, roster entry, cached data and extension data go, then another
+	/// saved account takes over or the sign-in page shows the notice.
+	pub(super) fn forget_failed_session(
+		&mut self,
+		ctx: &egui::Context,
+		account: Option<model::Id>,
+		notice: &'static str,
+	) {
+		if self.state.demo || self.fixture_only {
+			self.credential_status = notice;
+			return;
+		}
+		if let Some(account) = account {
+			self.messaging.accounts.retain(|saved| saved.id != account);
+			if let Some(store) = &self.store {
+				let _ = store.send.try_send((
+					self.state.generation,
+					credentials::Request::NONE,
+					credentials::Operation::ForgetAccount(account),
+				));
+			}
+			if !self.queue_cache_for(account, cache::Operation::Forget) {
+				self.cache_error = true;
+				self.cache_status = "Could not queue local account data removal";
+			}
+		}
+		if let Some(store) = &self.store {
+			let _ = store.send.try_send((
+				self.state.generation,
+				credentials::Request::NONE,
+				credentials::Operation::Forget,
+			));
+		}
+		client_core::fingerprint::set_device_spoof(client_core::fingerprint::DeviceSpoof::Auto);
+		if let Err(error) = self.extensions.logout(ctx) {
+			self.messaging
+				.extensions
+				.notify(ui::design::Level::Error, error);
+			self.cache_error = true;
+			self.cache_status = "Extension account data removal could not be queued";
+		}
+		if let Some(next) = self
+			.messaging
+			.accounts
+			.iter()
+			.find(|saved| saved.has_token)
+			.map(|saved| saved.id)
+		{
+			self.begin_switch(next);
+		} else {
+			self.credential_status = notice;
 		}
 	}
 	/// Keeps the switcher entry for the signed-in account current, without retrying failures.

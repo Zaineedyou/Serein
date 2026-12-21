@@ -1268,6 +1268,9 @@ struct Desktop {
 	/// Written under the account's own entry on every READY, including a launch restore, so
 	/// the switcher can always get back to an account it lists.
 	pending_account_save: Option<Arc<SessionSecret>>,
+	/// Account of the connecting or running session, including one known only from the
+	/// token hint on a cached start, so a failed session can remove its saved login.
+	session_account: Option<model::Id>,
 	/// Whether this launch already restarted a session with a token Discord issued in READY.
 	/// Once is enough: a service that kept replacing tokens must not loop the login.
 	token_refreshed: bool,
@@ -3023,6 +3026,7 @@ impl Desktop {
 			variant_changed: false,
 			pending_save: None,
 			pending_account_save: None,
+			session_account: None,
 			token_refreshed: false,
 			log_directory: local_store::data_dir().ok().map(|root| root.join("logs")),
 			log_verified: false,
@@ -5985,13 +5989,22 @@ impl Desktop {
 					}
 				}
 				credentials::Outcome::Forgotten(result) => {
-					self.forgetting = false;
-					self.credential_status = match result {
-						Ok(()) => "Saved login removed",
-						// Nothing could have been saved without a credential store.
-						Err(platform::CredentialError::NoStore) => "",
-						Err(_) => "Could not remove the saved login from the OS credential store.",
-					};
+					let clearing = std::mem::take(&mut self.forgetting);
+					if clearing {
+						self.credential_status = match result {
+							Ok(()) => "Saved login removed",
+							// Nothing could have been saved without a credential store.
+							Err(platform::CredentialError::NoStore) => "",
+							Err(_) => "Could not remove the saved login from the OS credential store.",
+						};
+					} else if let Err(error) = result
+						&& error != platform::CredentialError::NoStore
+					{
+						self.messaging.toasts.push(
+							ui::design::Level::Error,
+							"Could not remove the saved login from the OS credential store",
+						);
+					}
 				}
 			}
 		}
@@ -6396,7 +6409,8 @@ impl Desktop {
 				.user
 				.as_ref()
 				.filter(|_| !self.state.demo)
-				.map(|user| user.id);
+				.map(|user| user.id)
+				.or_else(|| self.session_account);
 			let (ready, gateway) = stopped.unwrap_or_default();
 			self.last_stop = Some(SessionStop {
 				reason: failure.label(),
@@ -6437,38 +6451,24 @@ impl Desktop {
 					.apply_reading_preferences(ctx, self.reading.current);
 				ctx.clear_animations();
 			}
-			if failure == Failure::Expired {
-				if let Some(account) = old_account {
-					if let Some(saved) = self
-						.messaging
-						.accounts
-						.iter_mut()
-						.find(|saved| saved.id == account)
-					{
-						saved.has_token = false;
-					}
-					self.queue_cache_for(
-						model::Id(0),
-						cache::Operation::SetAccountToken {
-							account,
-							has_token: false,
-						},
-					);
-					if let Some(store) = &self.store {
-						let _ = store.send.try_send((
-							self.state.generation,
-							credentials::Request::NONE,
-							credentials::Operation::ForgetAccount(account),
-						));
-					}
-				}
-				if let Some(store) = &self.store {
-					let _ = store.send.try_send((
-						self.state.generation,
-						credentials::Request::NONE,
-						credentials::Operation::Forget,
-					));
-				}
+			// Altair forgets an account whose login Discord rejected, then opens the next
+			// saved login or the sign-in page with the notice. Local capacity failures are
+			// not rejected logins and keep the saved account.
+			let login_ended = matches!(
+				failure,
+				Failure::Expired
+					| Failure::InvalidCredential
+					| Failure::AccountRestricted
+					| Failure::ServiceBlocked
+					| Failure::Challenged
+			);
+			if login_ended {
+				self.session_account = None;
+				self.forget_failed_session(
+					ctx,
+					old_account,
+					"Discord ended this session. Log in again.",
+				);
 			}
 		}
 		if let Some(due) = self.startup_save_due {

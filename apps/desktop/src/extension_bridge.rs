@@ -1307,7 +1307,7 @@ impl Bridge {
 					reviewed,
 				} => {
 					self.message_events.retain(|event| event.id != id);
-					if account.is_none() {
+					if account.is_none() && !crate::extensions::is_bundled_tweak(&id) {
 						messaging.extensions.notify(
 							ui::design::Level::Warning,
 							"Sign in before enabling plugins.",
@@ -1398,10 +1398,11 @@ impl Bridge {
 					mut invocation,
 					mut context,
 				} => {
+					let bundled = crate::extensions::is_bundled_tweak(&id);
 					if !context.is_current(state)
 						|| self.disabled.contains(&id)
 						|| !self.installed.iter().any(|e| e.manifest.id == id)
-						|| account.is_none()
+						|| account.is_none() && !bundled
 					{
 						// The plugin never sees this click, so a toggle keeps its old state.
 						messaging
@@ -1429,7 +1430,7 @@ impl Bridge {
 					self.submit(
 						Job::Invoke {
 							id,
-							account: account.clone().unwrap(),
+							account: account.clone().unwrap_or_default(),
 							invocation,
 						},
 						pending,
@@ -2025,6 +2026,33 @@ impl Bridge {
 					sha256: sha256.clone(),
 					reviewed: true,
 					download_bytes: starter.download_bytes,
+					enabled: false,
+					update_available: false,
+					update_manifest: None,
+					cleanup_pending: false,
+				},
+			);
+		}
+		// Built-in Altair tweaks stay listed offline and before sign-in, like RenCord's
+		// plugin list, and enabling them never downloads a package.
+		for tweak in crate::extensions::bundled_tweaks() {
+			let crate::extensions::BundledTweak {
+				bytes,
+				manifest,
+				sha256,
+			} = tweak;
+			entries.insert(
+				manifest.id.clone(),
+				ExtensionEntry {
+					manifest,
+					description: "Built-in Altair interface tweak.".into(),
+					preview: None,
+					theme_preview: None,
+					cover_image: None,
+					local_theme: false,
+					sha256,
+					reviewed: true,
+					download_bytes: bytes.len() as u64,
 					enabled: false,
 					update_available: false,
 					update_manifest: None,
