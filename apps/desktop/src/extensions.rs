@@ -82,8 +82,28 @@ fn set_disabled(parent: &Path, id: &str, disabled: bool, gate: &Gate) -> Result<
 	atomic_write(&parent.join("disabled.json"), &bytes, gate)
 }
 
+/// Altair's plugin defaults: these tweaks ship in the host but stay off until their owner
+/// enables them. Device spoofs are off so a launch never presents Discord with a client
+/// fingerprint the user did not pick, and the three optional UI tweaks stay off as in Altair.
+const DEFAULT_DISABLED_TWEAKS: &[&str] = &[
+	"better-folders",
+	"device-spoof-android",
+	"device-spoof-ios",
+	"device-spoof-linux",
+	"device-spoof-macos",
+	"device-spoof-windows",
+	"game-activity-toggle",
+	"no-reply-mention",
+];
+
 fn ensure_bundled_tweaks(root: &Path, account: &str, gate: &Gate) -> Result<(), String> {
 	let parent = scope(root, ExtensionKind::Plugin, Some(account))?;
+	if !parent.join("disabled.json").exists() {
+		fs::create_dir_all(&parent).map_err(|_| "Cannot create extension directory")?;
+		let bytes = serde_json::to_vec(DEFAULT_DISABLED_TWEAKS)
+			.map_err(|_| "Cannot encode disabled extensions")?;
+		atomic_write(&parent.join("disabled.json"), &bytes, gate)?;
+	}
 	let disabled = disabled_ids(&parent);
 	for bytes in BUNDLED_TWEAKS {
 		let package = extensions::parse_package(bytes).map_err(|error| error.to_string())?;
@@ -100,6 +120,27 @@ fn ensure_bundled_tweaks(root: &Path, account: &str, gate: &Gate) -> Result<(), 
 			download_bytes: bytes.len() as u64,
 		};
 		install_stored(root, stored, Some(account), gate)?;
+	}
+	// The UI selects the spoof with this priority; keeping every other variant installed
+	// leaves the saved account with a fingerprint the user did not choose.
+	let mut kept = false;
+	for id in [
+		"device-spoof-android",
+		"device-spoof-ios",
+		"device-spoof-windows",
+		"device-spoof-macos",
+		"device-spoof-linux",
+	] {
+		if disabled_ids(&parent).iter().any(|entry| entry == id)
+			|| !parent.join(id).join("package.json").exists()
+		{
+			continue;
+		}
+		if kept {
+			disable(&parent, id, gate)?;
+		} else {
+			kept = true;
+		}
 	}
 	Ok(())
 }

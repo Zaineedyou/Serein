@@ -51,10 +51,15 @@ pub use locale::{accept_language, discord_locale, system_locale, timezone};
 /// Stable host versions from Discord's platform update manifests on 2026-11-19.
 /// Keep the platform mapping explicit: a macOS host version is not a Linux/Windows one.
 fn desktop_version() -> &'static str {
-	match std::env::consts::OS {
-		"windows" => "1.0.9269",
-		"macos" => "0.0.423",
-		_ => "1.0.170",
+	match device_spoof() {
+		DeviceSpoof::Windows => "1.0.9269",
+		DeviceSpoof::Macos => "0.0.423",
+		DeviceSpoof::Linux => "1.0.170",
+		_ => match std::env::consts::OS {
+			"windows" => "1.0.9269",
+			"macos" => "0.0.423",
+			_ => "1.0.170",
+		},
 	}
 }
 /// The engine of the recorded desktop 0.0.423 client (2026-11-19), paired with wreq-util's
@@ -172,11 +177,11 @@ fn spoof_os_version() -> &'static str {
 	}
 }
 
-/// The CPU architecture reported with a spoofed device kind.
+/// The CPU architecture reported with a spoofed device kind, in Electron's spelling.
 fn spoof_arch() -> &'static str {
 	match device_spoof() {
 		DeviceSpoof::Android | DeviceSpoof::Ios => "arm64",
-		_ => "x86_64",
+		_ => "x64",
 	}
 }
 
@@ -392,13 +397,15 @@ pub fn heartbeat_session() -> Option<(String, u64)> {
 /// The web client's device and referrer fields are not part of it.
 fn fields() -> Vec<(&'static str, String)> {
 	let os = &*os::OS;
-	let spoofed = device_spoof() != DeviceSpoof::Auto;
-	let version = if spoofed {
-		spoof_os_version().to_owned()
-	} else {
-		os.version.clone()
+	let spoof = device_spoof();
+	let spoofed = spoof != DeviceSpoof::Auto;
+	// A Linux spoof is the host's own kind, so its recorded kernel and desktop fields apply.
+	let version = match spoof {
+		DeviceSpoof::Auto | DeviceSpoof::Linux => os.version.clone(),
+		_ => spoof_os_version().to_owned(),
 	};
 	let arch = if spoofed { spoof_arch() } else { os::arch() };
+	let native_linux = matches!(spoof, DeviceSpoof::Auto | DeviceSpoof::Linux);
 	let mut fields: Vec<(&str, String)> = vec![
 		("os", json(os_name())),
 		("browser", json(browser())),
@@ -407,7 +414,7 @@ fn fields() -> Vec<(&'static str, String)> {
 		("os_version", json(&version)),
 		("os_version_is_release", "true".into()),
 	];
-	if !spoofed && let Some(sdk) = &os.sdk {
+	if spoof == DeviceSpoof::Auto && let Some(sdk) = &os.sdk {
 		fields.push(("os_sdk_version", json(sdk)));
 	}
 	fields.extend([
@@ -419,7 +426,7 @@ fn fields() -> Vec<(&'static str, String)> {
 		("browser_user_agent", json(&user_agent())),
 		("browser_version", json(&browser_version())),
 	]);
-	if !spoofed {
+	if native_linux {
 		if let Some(linux) = &os.linux {
 			fields.push(("window_manager", json(&linux.window_manager)));
 			if let Some(distro) = &linux.distro {

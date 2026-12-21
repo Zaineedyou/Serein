@@ -197,6 +197,7 @@ impl Desktop {
 		self.switching = None;
 		self.roster_pending = false;
 		self.state.logout();
+		client_core::fingerprint::set_device_spoof(client_core::fingerprint::DeviceSpoof::Auto);
 		if intent.forgets()
 			&& let (Some(cache), Some(account)) = (&self.cache, old_account)
 		{

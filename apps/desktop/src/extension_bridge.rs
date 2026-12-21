@@ -676,8 +676,21 @@ impl Bridge {
 		let account = state
 			.user
 			.as_ref()
-			.filter(|_| state.demo || state.auth == client_core::auth::AuthState::Authenticated)
+			.filter(|_| {
+				state.demo
+					|| state.auth == client_core::auth::AuthState::Authenticated
+					|| (state.cached_startup
+						&& state.auth == client_core::auth::AuthState::Authenticating)
+			})
 			.map(|u| u.id.0.to_string());
+		if account.is_none()
+			&& client_core::fingerprint::selected_device_spoof()
+				!= client_core::fingerprint::DeviceSpoof::Auto
+		{
+			// Plugin tweaks end with the account: a saved spoof must not stay on the global
+			// transport into the next sign-in or while the welcome screen shows.
+			client_core::fingerprint::set_device_spoof(client_core::fingerprint::DeviceSpoof::Auto);
+		}
 		if self.host.is_none() {
 			let root = if demo {
 				Some(std::env::temp_dir().join("serein-extension-demo"))
@@ -1294,6 +1307,48 @@ impl Bridge {
 					reviewed,
 				} => {
 					self.message_events.retain(|event| event.id != id);
+					if account.is_none() {
+						messaging.extensions.notify(
+							ui::design::Level::Warning,
+							"Sign in before enabling plugins.",
+						);
+						continue;
+					}
+					// Device spoof tweaks change the same transport identity; applying several
+					// at once leaves Discord with a mixed client fingerprint.
+					if id.starts_with("device-spoof-") {
+						let conflicts: Vec<String> = self
+							.installed
+							.iter()
+							.filter(|entry| {
+								entry.manifest.id.starts_with("device-spoof-")
+									&& entry.manifest.id != id
+									&& !self.disabled.contains(&entry.manifest.id)
+							})
+							.map(|entry| entry.manifest.id.clone())
+							.collect();
+						for other in conflicts {
+							self.message_events.retain(|event| event.id != other);
+							self.cancel_previews(messaging);
+							self.pending.retain(|_, pending| pending.cleanup);
+							messaging.extensions.remove_runtime(&other);
+							self.disabled.insert(other.clone());
+							self.refresh_start_screen();
+							self.apply_theme(ctx);
+							self.entries(messaging);
+							self.submit(
+								Job::Disable {
+									id: other,
+									kind: ExtensionKind::Plugin,
+									account: account.clone(),
+								},
+								None,
+								state.generation,
+								ctx,
+								messaging,
+							);
+						}
+					}
 					let source = self.source_for(&id, &sha256, reviewed);
 					if let Some(source) = source {
 						self.submit(
