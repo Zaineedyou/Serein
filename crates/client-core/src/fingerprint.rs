@@ -414,7 +414,9 @@ fn fields() -> Vec<(&'static str, String)> {
 		("os_version", json(&version)),
 		("os_version_is_release", "true".into()),
 	];
-	if spoof == DeviceSpoof::Auto && let Some(sdk) = &os.sdk {
+	if spoof == DeviceSpoof::Auto
+		&& let Some(sdk) = &os.sdk
+	{
 		fields.push(("os_sdk_version", json(sdk)));
 	}
 	fields.extend([

@@ -778,7 +778,7 @@ impl Desktop {
 			.color(p.muted),
 		);
 		ui.add_space(8.0);
-		let saved: Vec<(model::Id, String, String)> = self
+		let saved: Vec<(model::Id, String, String, bool)> = self
 			.messaging
 			.accounts
 			.iter()
@@ -790,6 +790,7 @@ impl Desktop {
 						.handle()
 						.map(|handle| format!("@{handle}"))
 						.unwrap_or_default(),
+					account.has_token,
 				)
 			})
 			.collect();
@@ -797,6 +798,7 @@ impl Desktop {
 		let rows = saved.len().min(4) as f32;
 		let height = rows * 54.0 + (rows - 1.0) * 8.0;
 		let mut chosen = None;
+		let mut needs_login = false;
 		let mut forget = None;
 		egui::ScrollArea::vertical()
 			.id_salt("saved-accounts")
@@ -804,7 +806,7 @@ impl Desktop {
 			.min_scrolled_height(height)
 			.show(ui, |ui| {
 				ui.spacing_mut().item_spacing.y = 8.0;
-				for (id, label, handle) in saved {
+				for (id, label, handle, has_token) in saved {
 					let (row, remove) = ui
 						.add_enabled_ui(enabled, |ui| {
 							ui::design::account_row_with_remove(ui, &label, &handle, true)
@@ -813,7 +815,11 @@ impl Desktop {
 					if remove.is_some_and(|remove| remove.clicked()) {
 						forget = Some(id);
 					} else if row.clicked() {
-						chosen = Some(id);
+						if has_token {
+							chosen = Some(id);
+						} else {
+							needs_login = true;
+						}
 					}
 				}
 			});
@@ -821,6 +827,9 @@ impl Desktop {
 			self.confirming_forget = Some(id);
 		} else if let Some(id) = chosen {
 			self.messaging.switch_account_requested = Some(id);
+		} else if needs_login {
+			self.native.open = true;
+			self.credential_status = "Sign in again to refresh this account's saved login.";
 		}
 	}
 	/// Forgetting is destructive (token, cached history, drafts), so it always asks first.

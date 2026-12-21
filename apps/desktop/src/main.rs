@@ -6349,6 +6349,11 @@ impl Desktop {
 			}
 			self.state.interrupt_gif_favorites();
 			self.state.interrupt_emoji_frecency();
+			let return_to_sign_in = failure.ends_session() || self.state.cached_startup;
+			if return_to_sign_in && !self.state.cached_startup {
+				// Keep the last live navigation before the session leaves the main view.
+				self.save_startup_snapshot();
+			}
 			self.connection = None;
 			self.pending_save = None;
 			self.pending_account_save = None;
@@ -6386,6 +6391,12 @@ impl Desktop {
 			if !matches!(self.state.auth, AuthState::Expired | AuthState::Challenged) {
 				self.state.auth = AuthState::Failed;
 			}
+			let old_account = self
+				.state
+				.user
+				.as_ref()
+				.filter(|_| !self.state.demo)
+				.map(|user| user.id);
 			let (ready, gateway) = stopped.unwrap_or_default();
 			self.last_stop = Some(SessionStop {
 				reason: failure.label(),
@@ -6399,14 +6410,65 @@ impl Desktop {
 					pending.delivery = Delivery::Ambiguous;
 				}
 			}
-			if failure == Failure::Expired
-				&& let Some(store) = &self.store
-			{
-				let _ = store.send.try_send((
-					self.state.generation,
-					credentials::Request::NONE,
-					credentials::Operation::Forget,
-				));
+			if return_to_sign_in {
+				// A cached copy never reaches READY without this connection. Leaving it on
+				// screen produces an offline-looking UI with no chat and no way to sign in.
+				self.uploads.cancel();
+				self.uploads.forget_parked();
+				self.downloads.cancel();
+				self.audio.stop();
+				self.video.stop();
+				self.video.cancel_posters();
+				self.notifications.clear();
+				self.notification_runtime.clear(&self.window);
+				self.clear_avatars(ctx);
+				self.messaging.clear();
+				self.state.abandon_session();
+				self.startup_save_due = None;
+				self.credential_status = "";
+				self.app_settings.apply(&mut self.messaging);
+				self.messaging.share_game_activity = self.game_activity.enabled;
+				ctx.memory_mut(|memory| *memory = egui::Memory::default());
+				let _ = ui::emoji::install(ctx);
+				ui::design::apply(ctx);
+				ctx.set_theme(self.appearance);
+				self.sync_system_theme(ctx);
+				self.messaging
+					.apply_reading_preferences(ctx, self.reading.current);
+				ctx.clear_animations();
+			}
+			if failure == Failure::Expired {
+				if let Some(account) = old_account {
+					if let Some(saved) = self
+						.messaging
+						.accounts
+						.iter_mut()
+						.find(|saved| saved.id == account)
+					{
+						saved.has_token = false;
+					}
+					self.queue_cache_for(
+						model::Id(0),
+						cache::Operation::SetAccountToken {
+							account,
+							has_token: false,
+						},
+					);
+					if let Some(store) = &self.store {
+						let _ = store.send.try_send((
+							self.state.generation,
+							credentials::Request::NONE,
+							credentials::Operation::ForgetAccount(account),
+						));
+					}
+				}
+				if let Some(store) = &self.store {
+					let _ = store.send.try_send((
+						self.state.generation,
+						credentials::Request::NONE,
+						credentials::Operation::Forget,
+					));
+				}
 			}
 		}
 		if let Some(due) = self.startup_save_due {

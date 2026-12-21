@@ -1351,6 +1351,24 @@ impl State {
 			..Self::default()
 		};
 	}
+	/// Ends the shown session after a terminal failure without deleting local account data:
+	/// clears navigation and the shown user so the sign-in screen returns with the failure
+	/// message still in place.
+	pub fn abandon_session(&mut self) {
+		let generation = self.generation;
+		let auth = self.auth;
+		let status = self.status;
+		let failure_detail = self.failure_detail.take();
+		let demo = self.demo;
+		*self = Self {
+			generation,
+			auth,
+			status,
+			failure_detail,
+			demo,
+			..Self::default()
+		};
+	}
 	pub fn has_unsent(&self) -> bool {
 		self.drafts.values().any(|s| !s.is_empty())
 			|| self
@@ -5221,6 +5239,29 @@ mod tests {
 					.collect(),
 			})
 			.unwrap();
+	}
+	#[test]
+	fn abandoning_a_failed_session_returns_to_sign_in_with_its_failure() {
+		let mut state = State {
+			generation: 7,
+			user: Some(tests::message(1).author),
+			selected: Some(Id(1)),
+			cached_startup: true,
+			auth: auth::AuthState::Expired,
+			status: "Your session expired. Sign in again.",
+			failure_detail: Some("REST HTTP 401 · before READY".into()),
+			..State::default()
+		};
+		state.abandon_session();
+		assert_eq!(state.generation, 7);
+		assert!(state.user.is_none() && !state.cached_startup);
+		assert!(state.selected.is_none() && state.channels.is_empty());
+		assert_eq!(state.auth, auth::AuthState::Expired);
+		assert_eq!(state.status, "Your session expired. Sign in again.");
+		assert_eq!(
+			state.failure_detail.as_deref(),
+			Some("REST HTTP 401 · before READY")
+		);
 	}
 	#[test]
 	fn rate_limited_sends_stay_pending_and_raise_the_slow_down_notice() {
