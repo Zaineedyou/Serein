@@ -336,8 +336,9 @@ fn phone_mode() -> bool {
 /// remains after deletion to prevent an older (or late) keyring write restoring it.
 fn load_login(name: &str) -> Result<Option<SessionSecret>, CredentialError> {
 	if phone_mode() {
-		return plaintext_login::configuration()
-			.map_or(Ok(None), |directory| plaintext_login::load(&directory, name));
+		return plaintext_login::configuration().map_or(Ok(None), |directory| {
+			plaintext_login::load(&directory, name)
+		});
 	}
 	if let Some(directory) = plaintext_login::configuration() {
 		if let Some(secret) = plaintext_login::load(&directory, name)? {
@@ -391,8 +392,9 @@ fn save_login_with(
 }
 fn forget_login(name: &str) -> Result<(), CredentialError> {
 	if phone_mode() {
-		return plaintext_login::configuration()
-			.map_or(Ok(()), |directory| plaintext_login::forget(&directory, name));
+		return plaintext_login::configuration().map_or(Ok(()), |directory| {
+			plaintext_login::forget(&directory, name)
+		});
 	}
 	let directory = plaintext_login::configuration();
 	// Fence even a late default-backend save before attempting native deletion. An
