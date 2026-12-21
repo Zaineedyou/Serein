@@ -1948,6 +1948,11 @@ impl Bridge {
 			.filter(|entry| reviewed && source_hash(&entry.source) == sha256)
 			.map(|entry| entry.source.clone())
 			.or_else(|| {
+				crate::extensions::bundled_tweak(id, sha256).map(|(bytes, manifest)| {
+					InstallSource::Bundled { bytes, sha256: sha256.to_owned(), manifest }
+				})
+			})
+			.or_else(|| {
 				self.catalog
 					.get(id)
 					.filter(|entry| reviewed && entry.sha256 == sha256)

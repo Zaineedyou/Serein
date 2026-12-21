@@ -61,6 +61,20 @@ const BUNDLED_TWEAKS: &[&[u8]] = &[
 	include_bytes!("../../../extensions/plugins/packages/typing-indicator.serein-extension"),
 ];
 
+/// The packaged bytes of a bundled tweak whose id and checksum match, so enabling it from the
+/// Plugins page never needs the catalog download.
+pub(crate) fn bundled_tweak(id: &str, sha256: &str) -> Option<(&'static [u8], Manifest)> {
+	for bytes in BUNDLED_TWEAKS {
+		let Ok(package) = extensions::parse_package(bytes) else {
+			continue;
+		};
+		if package.manifest.id == id && digest(bytes).eq_ignore_ascii_case(sha256) {
+			return Some((bytes, package.manifest));
+		}
+	}
+	None
+}
+
 fn disabled_ids(parent: &Path) -> Vec<String> {
 	fs::read(parent.join("disabled.json"))
 		.ok()
