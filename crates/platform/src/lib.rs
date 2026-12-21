@@ -320,9 +320,25 @@ pub fn save_account_session(
 pub fn forget_account_session(account: model::Id) -> Result<(), CredentialError> {
 	forget_login(&account_entry(account))
 }
+/// Bellatrix phone sessions have no reachable OS keyring (the Android keystore is not a
+/// Secret Service provider here), so they keep logins in the private local file like Altair.
+fn phone_mode() -> bool {
+	[
+		"SEREIN_PHONE_MODE",
+		"SEREIN_TOUCH_SCROLL",
+		"ALTAIR_PHONE_MODE",
+		"ALTAIR_TOUCH_SCROLL",
+	]
+	.iter()
+	.any(|name| std::env::var_os(name).is_some())
+}
 /// A fallback file is authoritative until a confirmed OS save removes it. A marker
 /// remains after deletion to prevent an older (or late) keyring write restoring it.
 fn load_login(name: &str) -> Result<Option<SessionSecret>, CredentialError> {
+	if phone_mode() {
+		return plaintext_login::configuration()
+			.map_or(Ok(None), |directory| plaintext_login::load(&directory, name));
+	}
 	if let Some(directory) = plaintext_login::configuration() {
 		if let Some(secret) = plaintext_login::load(&directory, name)? {
 			return Ok(Some(secret));
@@ -336,6 +352,11 @@ fn load_login(name: &str) -> Result<Option<SessionSecret>, CredentialError> {
 /// Plain files are only a fallback for systems with no OS keyring at all. A keyring that
 /// exists but is locked or refuses the write keeps the login out of plain files.
 fn save_login(name: &str, secret: &SessionSecret) -> Result<Saved, CredentialError> {
+	if phone_mode() {
+		let directory = plaintext_login::configuration().ok_or(CredentialError::NoStore)?;
+		plaintext_login::save(&directory, name, secret)?;
+		return Ok(Saved::Plaintext);
+	}
 	save_login_with(plaintext_login::configuration(), name, secret, || {
 		login_keyring::save(name, secret)
 	})
@@ -369,6 +390,10 @@ fn save_login_with(
 	}
 }
 fn forget_login(name: &str) -> Result<(), CredentialError> {
+	if phone_mode() {
+		return plaintext_login::configuration()
+			.map_or(Ok(()), |directory| plaintext_login::forget(&directory, name));
+	}
 	let directory = plaintext_login::configuration();
 	// Fence even a late default-backend save before attempting native deletion. An
 	// unavailable/full native queue must never resurrect a logged-out launch entry.

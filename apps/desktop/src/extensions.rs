@@ -36,6 +36,74 @@ const MAX_SCOPE_RECOVERY_ENTRIES: usize = 2 * MAX_SCOPE_ENTRIES + 2;
 const MAX_ACCOUNTS: usize = 8;
 const MAX_QUEUE: usize = 4;
 
+/// Altair's interface tweak plugins, compiled into the app and installed for the signed-in
+/// account on load so they work without a download or separate install step. Disabling one
+/// in Extensions keeps it out until it is enabled again.
+const BUNDLED_TWEAKS: &[&[u8]] = &[
+	include_bytes!("../../../extensions/plugins/packages/always-trust.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/better-folders.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/better-nsfw-tag.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/device-spoof-android.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/device-spoof-ios.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/device-spoof-linux.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/device-spoof-macos.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/device-spoof-windows.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/fake-nitro.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/game-activity-toggle.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/message-logger-edits.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/message-select.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/no-reply-mention.serein-extension"),
+	include_bytes!(
+		"../../../extensions/plugins/packages/read-all-notifications-button.serein-extension"
+	),
+	include_bytes!("../../../extensions/plugins/packages/silent-message-toggle.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/stay-online.serein-extension"),
+	include_bytes!("../../../extensions/plugins/packages/typing-indicator.serein-extension"),
+];
+
+fn disabled_ids(parent: &Path) -> Vec<String> {
+	fs::read(parent.join("disabled.json"))
+		.ok()
+		.and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+		.unwrap_or_default()
+}
+
+fn set_disabled(parent: &Path, id: &str, disabled: bool, gate: &Gate) -> Result<(), String> {
+	let mut ids = disabled_ids(parent);
+	let before = ids.len();
+	ids.retain(|entry| entry != id);
+	if disabled {
+		ids.push(id.to_owned());
+	}
+	if ids.len() == before && !disabled {
+		return Ok(());
+	}
+	let bytes = serde_json::to_vec(&ids).map_err(|_| "Cannot encode disabled extensions")?;
+	atomic_write(&parent.join("disabled.json"), &bytes, gate)
+}
+
+fn ensure_bundled_tweaks(root: &Path, account: &str, gate: &Gate) -> Result<(), String> {
+	let parent = scope(root, ExtensionKind::Plugin, Some(account))?;
+	let disabled = disabled_ids(&parent);
+	for bytes in BUNDLED_TWEAKS {
+		let package = extensions::parse_package(bytes).map_err(|error| error.to_string())?;
+		let id = &package.manifest.id;
+		if disabled.contains(id) || parent.join(id).join("package.json").exists() {
+			continue;
+		}
+		let stored = Stored {
+			local_theme: false,
+			grants: package.manifest.capabilities.clone(),
+			package,
+			reviewed: true,
+			sha256: digest(bytes),
+			download_bytes: bytes.len() as u64,
+		};
+		install_stored(root, stored, Some(account), gate)?;
+	}
+	Ok(())
+}
+
 pub(crate) fn trim_extended_input(invocation: &mut Invocation, limit: usize) -> bool {
 	for field in 0..=3 {
 		if serde_json::to_vec(invocation).is_ok_and(|wire| wire.len() <= limit) {
@@ -850,13 +918,18 @@ fn run(root: &Path, job: Job, gate: &Gate) -> Result<Event, String> {
 				background_image,
 			})
 		}
-		Job::Load { account } => Ok(Event::Loaded {
-			catalog: read_bounded(&root.join("catalog.json"), MAX_CATALOG)
-				.ok()
-				.and_then(|bytes| extensions::parse_catalog(&bytes).ok()),
-			starters: starters()?,
-			installed: load(root, account.as_deref(), gate)?,
-		}),
+		Job::Load { account } => {
+			if let Some(account) = account.as_deref() {
+				ensure_bundled_tweaks(root, account, gate)?;
+			}
+			Ok(Event::Loaded {
+				catalog: read_bounded(&root.join("catalog.json"), MAX_CATALOG)
+					.ok()
+					.and_then(|bytes| extensions::parse_catalog(&bytes).ok()),
+				starters: starters()?,
+				installed: load(root, account.as_deref(), gate)?,
+			})
+		}
 		Job::RefreshCatalog => {
 			let bytes = download(CATALOG_URL, MAX_CATALOG, gate, Duration::from_secs(15))?;
 			cache_catalog(root, &bytes, gate).map(Event::Catalog)
@@ -1130,6 +1203,7 @@ fn install_stored(
 	fs::create_dir_all(&directory).map_err(|_| "Cannot create extension directory")?;
 	atomic_write(&directory.join("package.json"), &record, gate)?;
 	remove_file(&directory.with_extension("disabled"))?;
+	set_disabled(&parent, &stored.package.manifest.id, false, gate)?;
 	if stored.package.manifest.kind == ExtensionKind::Theme && activate {
 		atomic_write(
 			&parent.join("active.json"),
@@ -1347,6 +1421,7 @@ fn disable(parent: &Path, id: &str, gate: &Gate) -> Result<(), String> {
 	if !parent.exists() {
 		return Ok(());
 	}
+	set_disabled(parent, id, true, gate)?;
 	let directory = parent.join(id);
 	atomic_write(&directory.with_extension("disabled"), b"", gate)?;
 	remove_owned_directory(&directory)?;

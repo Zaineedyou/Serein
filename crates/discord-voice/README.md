@@ -86,7 +86,7 @@ Outgoing capture is paced FIFO with one 20 ms lookahead frame. Callback batches
 are preserved during ordinary ticks; the previous drain-to-latest policy could
 drop valid speech. The channel stays capped at 48 frames, plus one lookahead
 frame (188,160 PCM bytes combined). Mute/security gates and gaps of at least
-300 ms between transport ticks flush it. `cargo run --locked -p discord-voice --example echo`
+80 ms between transport ticks flush it. `cargo run --locked -p discord-voice --example echo`
 checks batched capture continuity and gate/stall flushing alongside synthetic AEC.
 
 The desktop persists Voice Isolation, Studio and Custom profiles via the shared
