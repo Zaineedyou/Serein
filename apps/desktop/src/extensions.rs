@@ -1203,7 +1203,9 @@ fn install_stored(
 	fs::create_dir_all(&directory).map_err(|_| "Cannot create extension directory")?;
 	atomic_write(&directory.join("package.json"), &record, gate)?;
 	remove_file(&directory.with_extension("disabled"))?;
-	set_disabled(&parent, &stored.package.manifest.id, false, gate)?;
+	if stored.package.manifest.kind == ExtensionKind::Plugin {
+		set_disabled(&parent, &stored.package.manifest.id, false, gate)?;
+	}
 	if stored.package.manifest.kind == ExtensionKind::Theme && activate {
 		atomic_write(
 			&parent.join("active.json"),
