@@ -5543,13 +5543,12 @@ impl MessagingUi {
 			self.voice_chrome_tap = Some((slot, channel, now + TAP_HOLD_SECS));
 		}
 		let active = match self.voice_chrome_tap {
-			Some((tap_slot, tap_channel, until))
-				if tap_slot == slot && tap_channel == channel =>
-			{
+			Some((tap_slot, tap_channel, until)) if tap_slot == slot && tap_channel == channel => {
 				if now < until {
-					ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(
-						(until - now).max(0.0),
-					));
+					ui.ctx()
+						.request_repaint_after(std::time::Duration::from_secs_f64(
+							(until - now).max(0.0),
+						));
 					true
 				} else {
 					self.voice_chrome_tap = None;

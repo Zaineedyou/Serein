@@ -3936,9 +3936,7 @@ impl TimelineView {
 			jumped_to = Some(live_edge_offset);
 		}
 		if self.following
-			&& ui.input(|input| {
-				!input.pointer.any_down() && !input.pointer.any_released()
-			})
+			&& ui.input(|input| !input.pointer.any_down() && !input.pointer.any_released())
 		{
 			// egui sticks after painting; use this frame's height while the call panel resizes.
 			// While a finger is dragging or has just lifted, let the drag own the offset
@@ -12627,14 +12625,20 @@ mod tests {
 				modifiers: egui::Modifiers::NONE,
 			}],
 		);
-		assert!(!view.following, "flinging away from the live edge left following on");
+		assert!(
+			!view.following,
+			"flinging away from the live edge left following on"
+		);
 		let released = view.scroll_offset;
 		assert!(
 			released < before_release,
 			"release frame did not apply the flung offset: {before_release} -> {released}"
 		);
 		// Restore the saved reading anchor on every pass, as settling row measurements do.
-		assert!(view.anchor.is_some(), "dragged timeline should have a reading anchor");
+		assert!(
+			view.anchor.is_some(),
+			"dragged timeline should have a reading anchor"
+		);
 		let mut previous = released;
 		let mut deltas = Vec::new();
 		for frame in 0..14 {
