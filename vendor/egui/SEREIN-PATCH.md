@@ -52,6 +52,10 @@ with #8885, so those three patches were dropped when moving to this revision.
 | 0031 | [#8881](https://github.com/emilk/egui/pull/8881) | `egui`, `egui-winit` | On macOS a smooth-scrolling mouse (no gesture phase) is a `Wheel`, not a `Trackpad`: no rubber-banding, no second easing, and one `Line` event scrolls at most a page. |
 | 0032 | Serein | `egui` | `InputState::scroll_anchor` scrolls the innermost `ScrollArea` at a point (or the one it names), wherever the pointer is; a press in a margin finds the closest area on its layer within 64 points. Serein's middle-click autoscroll drives any scroll area through it. |
 | 0033 | Serein | `egui-wgpu` | Surface sizes are clamped to the adapter's max texture dimension, so a bogus resize extent cannot panic `Surface::configure`. |
+| 0034 | Serein | `egui` | The Bellatrix phone wrapper's environment counts as a touch screen, and a released touch pointer is dropped one frame after release so hover animations do not stick at the last tap. |
+| 0035 | Serein | `egui` | Explicit `ScrollArea` offsets clear stale kinetic velocity and physics; `vertical_scroll_offset_preserving_momentum` sets a corrected offset while keeping a touch fling coasting across layout changes. |
+| 0036 | Serein | `egui-wgpu` | The vertex buffer stride uses `size_of::<Vertex>()` instead of a hard-coded five words. |
+| 0037 | Serein | `eframe` | Full wgpu frames are paced to the display and unchanged consecutive frames are skipped; paint-only video and logic-only passes run immediately. |
 
 ## Serein patch: RTL shaping metadata
 
@@ -229,6 +233,25 @@ dimensions to the adapter's `max_texture_dimension_2d` (with a warning)
 before configuring, so a bogus or simply oversized report degrades to a
 clamped frame instead of a crash; the next correct resize reconfigures at
 the real size. Legitimate sizes within the adapter limit are unchanged.
+
+## Serein patch: phone touch scrolling and wgpu frame pacing
+
+Patch 0034 recognises Serein/Altair phone-wrapper environment variables in the
+vendored egui input state as a touch screen. Because Bellatrix turns a finger
+into a mouse pointer and never delivers `PointerGone`, the released pointer is
+cleared one frame after release while press/release positions remain available
+for the click. Patch 0035 adds `ScrollArea::vertical_scroll_offset_preserving_momentum`
+so timeline anchor reflow can correct the offset without erasing the velocity
+and bounce state of a coasting touch fling; normal explicit offsets still stop
+velocity and physics on that axis.
+
+Patch 0036 makes the wgpu vertex buffer layout use the actual `Vertex` size.
+Patch 0037 ports Altair's glow frame pacing to the wgpu integration: full passes
+wait for the monitor refresh interval based on recent frame work, while
+paint-only video and logic-only passes run immediately. A full pass whose
+shapes, textures and viewport look match the last presented frame is skipped
+until a non-input window event invalidates it or it is one second old, so idle
+repaints do not tessellate and redraw identical pixels.
 
 ## Serein patch: Wayland image paste and clipboard fixes
 

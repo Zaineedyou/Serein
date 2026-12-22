@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Serein contributors <serein@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0700
+Subject: [PATCH] Serein: treat the phone wrapper as a touch screen and drop the stale pointer
+
+Bellatrix delivers a finger as a mouse pointer, and never sends PointerGone after
+release, so a released touch stayed hovered at its last spot and kept hover
+animations alive. Treat the phone wrapper's environment as a touch screen and
+drop the pointer position one frame after release while keeping press/release
+frame positions for clicks.
+
+---
+diff --git a/crates/egui/src/input_state/mod.rs b/crates/egui/src/input_state/mod.rs
+--- a/crates/egui/src/input_state/mod.rs
++++ b/crates/egui/src/input_state/mod.rs
+@@ -883,7 +883,10 @@ impl InputState {
+ 
+     /// True if we have ever received a touch event.
+     pub fn has_touch_screen(&self) -> bool {
+-        !self.touch_states.is_empty()
++        // Bellatrix's phone wrapper turns a finger into a mouse pointer, so no Touch events
++        // reach egui. Treat phone mode as a touch screen so ScrollArea drag-scrolling and
++        // touch-friendly label/widget selection defaults apply.
++        phone_mode() || !self.touch_states.is_empty()
+     }
+ 
+     /// Scans `events` for device IDs of touch devices we have not seen before,
+@@ -1119,6 +1122,21 @@ pub struct PointerState {
+     primary_is_ctrl_click: bool,
+ }
+ 
++/// Whether Bellatrix's phone wrapper is driving this process.
++fn phone_mode() -> bool {
++    static PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *PHONE.get_or_init(|| {
++        [
++            "SEREIN_PHONE_MODE",
++            "SEREIN_TOUCH_SCROLL",
++            "ALTAIR_PHONE_MODE",
++            "ALTAIR_TOUCH_SCROLL",
++        ]
++        .iter()
++        .any(|name| std::env::var_os(name).is_some())
++    })
++}
++
+ impl Default for PointerState {
+     fn default() -> Self {
+         Self {
+@@ -1313,6 +1331,21 @@ impl PointerState {
+ 
+         self.started_decidedly_dragging = self.is_decidedly_dragging() && !was_decidedly_dragging;
+ 
++        // Bellatrix turns a finger into a mouse pointer and never sends `PointerGone`, so the
++        // released touch position would stay "hovered" forever, keeping hover animations and
++        // highlights playing at the last tapped spot. Drop it one frame after release, as a
++        // real touch screen does, while keeping the press/release frame's position for clicks.
++        if phone_mode()
++            && !self.any_down()
++            && !self
++                .pointer_events
++                .iter()
++                .any(|event| event.is_press() || event.is_release())
++        {
++            self.latest_pos = None;
++            self.interact_pos = None;
++        }
++
+         self
+     }
+ 

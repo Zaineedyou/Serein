@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Serein contributors <serein@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0700
+Subject: [PATCH] Serein: let a programmatic ScrollArea offset clear or keep kinetic momentum
+
+An explicit vertical scroll offset normally cancels any kinetic velocity and
+stops physics on that axis. Add vertical_scroll_offset_preserving_momentum for
+layout corrections (such as restoring a timeline anchor while rows settle):
+it sets the corrected offset but keeps the velocity, bounce state and physics
+step so a touch fling coasts through the correction instead of stopping dead.
+
+---
+diff --git a/crates/egui/src/containers/scroll_area.rs b/crates/egui/src/containers/scroll_area.rs
+--- a/crates/egui/src/containers/scroll_area.rs
++++ b/crates/egui/src/containers/scroll_area.rs
+@@ -416,6 +416,7 @@ pub struct ScrollArea {
+     id_salt: Option<IdSalt>,
+     offset_x: Option<f32>,
+     offset_y: Option<f32>,
++    preserve_momentum: Vec2b,
+     on_hover_cursor: Option<CursorIcon>,
+     on_drag_cursor: Option<CursorIcon>,
+     scroll_source: ScrollSource,
+@@ -471,6 +472,7 @@ impl ScrollArea {
+             id_salt: None,
+             offset_x: None,
+             offset_y: None,
++            preserve_momentum: Vec2b::FALSE,
+             on_hover_cursor: None,
+             on_drag_cursor: None,
+             scroll_source: ScrollSource::default(),
+@@ -576,6 +578,19 @@ impl ScrollArea {
+     #[inline]
+     pub fn vertical_scroll_offset(mut self, offset: f32) -> Self {
+         self.offset_y = Some(offset);
++        self.preserve_momentum.y = false;
++        self
++    }
++
++    /// Set the vertical scroll offset position while keeping any kinetic velocity.
++    ///
++    /// Used when the content's own measurements move the correction (for example restoring
++    /// an anchored row after heights settle) without cancelling a touch fling that is still
++    /// coasting. Explicit scroll commands should keep using [`Self::vertical_scroll_offset`].
++    #[inline]
++    pub fn vertical_scroll_offset_preserving_momentum(mut self, offset: f32) -> Self {
++        self.offset_y = Some(offset);
++        self.preserve_momentum.y = true;
+         self
+     }
+ 
+@@ -798,6 +813,7 @@ impl ScrollArea {
+             id_salt,
+             offset_x,
+             offset_y,
++            preserve_momentum,
+             on_hover_cursor,
+             on_drag_cursor,
+             scroll_source,
+@@ -818,8 +834,22 @@ impl ScrollArea {
+         );
+         let mut state = State::load(&ctx, id).unwrap_or_default();
+ 
++        let explicit_offset = Vec2b::new(offset_x.is_some(), offset_y.is_some());
+         state.offset.x = offset_x.unwrap_or(state.offset.x);
+         state.offset.y = offset_y.unwrap_or(state.offset.y);
++        for d in 0..2 {
++            if explicit_offset[d] {
++                if preserve_momentum[d] {
++                    // Keep the kinetic velocity and bounce state so a touch fling continues
++                    // across layout corrections; the caller supplies the corrected offset.
++                    state.offset_target[d] = None;
++                } else {
++                    state.vel[d] = 0.0;
++                    state.offset_target[d] = None;
++                    state.bounced_this_momentum[d] = false;
++                }
++            }
++        }
+ 
+         let show_bars: Vec2b = match scroll_bar_visibility {
+             ScrollBarVisibility::AlwaysHidden => Vec2b::FALSE,
+@@ -989,6 +1019,9 @@ impl ScrollArea {
+             let hold_overscroll = fingers_on_trackpad && ui.rect_contains_pointer(inner_rect);
+ 
+             for d in 0..2 {
++                if explicit_offset[d] && !preserve_momentum[d] {
++                    continue;
++                }
+                 let physics = &axis_physics[d];
+                 if physics.step(&mut state.offset[d], &mut state.vel[d], dt, hold_overscroll) {
+                     ctx.request_repaint();
+@@ -1000,6 +1033,9 @@ impl ScrollArea {
+         // Scroll with an animation if we have a target offset (that hasn't been cleared by the code
+         // above).
+         for d in 0..2 {
++            if explicit_offset[d] {
++                continue;
++            }
+             if let Some(scroll_target) = state.offset_target[d] {
+                 state.vel[d] = 0.0;
+ 

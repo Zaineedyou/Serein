@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Serein contributors <serein@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0700
+Subject: [PATCH] Serein: match the wgpu vertex stride to the Vertex layout
+
+The vertex buffer layout hard-coded a five-word stride. Use the size of the
+actual Vertex type so the stride always matches its fields.
+
+---
+diff --git a/crates/egui-wgpu/src/renderer.rs b/crates/egui-wgpu/src/renderer.rs
+--- a/crates/egui-wgpu/src/renderer.rs
++++ b/crates/egui-wgpu/src/renderer.rs
+@@ -413,7 +413,7 @@ impl Renderer {
+                     entry_point: Some("vs_main"),
+                     module: &module,
+                     buffers: &[Some(wgpu::VertexBufferLayout {
+-                        array_stride: 5 * 4,
++                        array_stride: core::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                         step_mode: wgpu::VertexStepMode::Vertex,
+                         // 0: vec2 position
+                         // 1: vec2 texture coordinates
