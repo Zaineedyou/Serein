@@ -3509,6 +3509,7 @@ impl TimelineView {
 			self.measured_rows.clear();
 		}
 		let mut offset = None;
+		let mut preserve_momentum = false;
 		let mut restored_anchor = None;
 		let mut lead_rows = None;
 		if changed {
@@ -3675,6 +3676,8 @@ impl TimelineView {
 			} else {
 				anchor_offset(&self.rows, id, inset)
 			});
+			// Restoring an anchor as rows settle must not cancel a finger's coasting velocity.
+			preserve_momentum = true;
 			restored_anchor = (!starter_at_top).then_some((id, inset));
 		}
 		self.revision = state.revision;
@@ -3832,6 +3835,7 @@ impl TimelineView {
 					.clamp(0.0, (packed - area.height()).max(0.0));
 				if self.instant_scrolling || current_offset < 1.0 {
 					offset = Some(0.0);
+					preserve_momentum = false;
 					self.reveal_scroll = None;
 				} else {
 					self.reveal_scroll = Some(RevealScroll {
@@ -3886,6 +3890,7 @@ impl TimelineView {
 							|| (to - current_offset).abs() < 1.0
 						{
 							offset = Some(to);
+							preserve_momentum = false;
 							self.reveal_scroll = None;
 						} else {
 							self.reveal_scroll = Some(RevealScroll {
@@ -3927,17 +3932,25 @@ impl TimelineView {
 			self.reveal_scroll = None;
 			self.present_scroll = None;
 			offset = Some(live_edge_offset);
+			preserve_momentum = false;
 			jumped_to = Some(live_edge_offset);
 		}
-		if self.following && !ui.input(|input| input.pointer.any_down()) {
+		if self.following
+			&& ui.input(|input| {
+				!input.pointer.any_down() && !input.pointer.any_released()
+			})
+		{
 			// egui sticks after painting; use this frame's height while the call panel resizes.
-			// While a finger is dragging, let the drag own the offset instead of pinning it.
+			// While a finger is dragging or has just lifted, let the drag own the offset
+			// instead of pinning it and cancelling its release velocity.
 			offset = Some(live_edge_offset);
+			preserve_momentum = false;
 		}
 		let wheel = ui.input(|input| input.smooth_scroll_delta());
 		let user_scroll = wheel.y + autoscroll_delta;
 		if user_scroll != 0.0 && self.reveal_scroll.take().is_some() {
 			offset = None;
+			preserve_momentum = false;
 		}
 		if user_scroll != 0.0 {
 			self.present_scroll = None;
@@ -3949,11 +3962,13 @@ impl TimelineView {
 			let t = *elapsed / PRESENT_SCROLL_SECS;
 			if t >= 1.0 {
 				offset = Some(live_edge_offset);
+				preserve_momentum = false;
 				self.present_scroll = None;
 				self.follow_latest(state);
 				self.jump = false;
 			} else {
 				offset = Some(*from + (live_edge_offset - *from) * ease_out_cubic(t));
+				preserve_momentum = false;
 			}
 			ui.ctx().request_repaint();
 		}
@@ -3965,9 +3980,11 @@ impl TimelineView {
 			});
 			if t >= 1.0 {
 				offset = Some(to);
+				preserve_momentum = false;
 				self.reveal_scroll = None;
 			} else {
 				offset = Some(motion.from + (to - motion.from) * ease_out_cubic(t));
+				preserve_momentum = false;
 				ui.ctx().request_repaint();
 			}
 		}
@@ -3978,12 +3995,17 @@ impl TimelineView {
 			let next =
 				(offset.unwrap_or(self.scroll_offset) - autoscroll_delta).clamp(0.0, max_offset);
 			offset = Some(next);
+			preserve_momentum = false;
 			if next != self.scroll_offset {
 				ui.ctx().request_repaint();
 			}
 		}
 		if let Some(offset) = offset {
-			scroll = scroll.vertical_scroll_offset(offset);
+			scroll = if preserve_momentum {
+				scroll.vertical_scroll_offset_preserving_momentum(offset)
+			} else {
+				scroll.vertical_scroll_offset(offset)
+			};
 		}
 		self.visible_authors.clear();
 		self.shown.clear();
@@ -12544,6 +12566,104 @@ mod tests {
 				}],
 			);
 		}
+	}
+
+	#[test]
+	fn touch_release_coasts_and_keeps_kinetic_velocity_across_anchor_reflow() {
+		let (mut state, ctx, mut view, mut avatars) = touch_fixture(160, true);
+		let mut frame_number = 0;
+		for _ in 0..10 {
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
+		}
+		assert!(view.following, "fixture must settle at the live edge");
+		let press = egui::pos2(180.0, 520.0);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerMoved(press),
+				egui::Event::PointerButton {
+					pos: press,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+			],
+		);
+		let mut position = press;
+		// Pull down to scroll up, away from the live edge at the bottom.
+		for _ in 0..8 {
+			position.y += 24.0;
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![egui::Event::PointerMoved(position)],
+			);
+		}
+		let before_release = view.scroll_offset;
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![egui::Event::PointerButton {
+				pos: position,
+				button: egui::PointerButton::Primary,
+				pressed: false,
+				modifiers: egui::Modifiers::NONE,
+			}],
+		);
+		assert!(!view.following, "flinging away from the live edge left following on");
+		let released = view.scroll_offset;
+		assert!(
+			released < before_release,
+			"release frame did not apply the flung offset: {before_release} -> {released}"
+		);
+		// Restore the saved reading anchor on every pass, as settling row measurements do.
+		assert!(view.anchor.is_some(), "dragged timeline should have a reading anchor");
+		let mut previous = released;
+		let mut deltas = Vec::new();
+		for frame in 0..14 {
+			view.heights_changed = true;
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
+			let delta = view.scroll_offset - previous;
+			assert!(
+				delta < 0.0,
+				"coast stopped on frame {frame}: {previous} -> {} (following={}, anchor={:?})",
+				view.scroll_offset,
+				view.following,
+				view.anchor
+			);
+			deltas.push(delta);
+			previous = view.scroll_offset;
+		}
+		let first = deltas[0];
+		let last = *deltas.last().unwrap();
+		assert!(
+			last.abs() < first.abs() * 0.9,
+			"kinetic coast did not decelerate: first delta {first}, last {last}"
+		);
 	}
 
 	#[test]

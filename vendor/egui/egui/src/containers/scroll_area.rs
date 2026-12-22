@@ -416,6 +416,7 @@ pub struct ScrollArea {
     id_salt: Option<IdSalt>,
     offset_x: Option<f32>,
     offset_y: Option<f32>,
+    preserve_momentum: Vec2b,
     on_hover_cursor: Option<CursorIcon>,
     on_drag_cursor: Option<CursorIcon>,
     scroll_source: ScrollSource,
@@ -471,6 +472,7 @@ impl ScrollArea {
             id_salt: None,
             offset_x: None,
             offset_y: None,
+            preserve_momentum: Vec2b::FALSE,
             on_hover_cursor: None,
             on_drag_cursor: None,
             scroll_source: ScrollSource::default(),
@@ -576,6 +578,19 @@ impl ScrollArea {
     #[inline]
     pub fn vertical_scroll_offset(mut self, offset: f32) -> Self {
         self.offset_y = Some(offset);
+        self.preserve_momentum.y = false;
+        self
+    }
+
+    /// Set the vertical scroll offset position while keeping any kinetic velocity.
+    ///
+    /// Used when the content's own measurements move the correction (for example restoring
+    /// an anchored row after heights settle) without cancelling a touch fling that is still
+    /// coasting. Explicit scroll commands should keep using [`Self::vertical_scroll_offset`].
+    #[inline]
+    pub fn vertical_scroll_offset_preserving_momentum(mut self, offset: f32) -> Self {
+        self.offset_y = Some(offset);
+        self.preserve_momentum.y = true;
         self
     }
 
@@ -798,6 +813,7 @@ impl ScrollArea {
             id_salt,
             offset_x,
             offset_y,
+            preserve_momentum,
             on_hover_cursor,
             on_drag_cursor,
             scroll_source,
@@ -823,9 +839,15 @@ impl ScrollArea {
         state.offset.y = offset_y.unwrap_or(state.offset.y);
         for d in 0..2 {
             if explicit_offset[d] {
-                state.vel[d] = 0.0;
-                state.offset_target[d] = None;
-                state.bounced_this_momentum[d] = false;
+                if preserve_momentum[d] {
+                    // Keep the kinetic velocity and bounce state so a touch fling continues
+                    // across layout corrections; the caller supplies the corrected offset.
+                    state.offset_target[d] = None;
+                } else {
+                    state.vel[d] = 0.0;
+                    state.offset_target[d] = None;
+                    state.bounced_this_momentum[d] = false;
+                }
             }
         }
 
@@ -997,7 +1019,7 @@ impl ScrollArea {
             let hold_overscroll = fingers_on_trackpad && ui.rect_contains_pointer(inner_rect);
 
             for d in 0..2 {
-                if explicit_offset[d] {
+                if explicit_offset[d] && !preserve_momentum[d] {
                     continue;
                 }
                 let physics = &axis_physics[d];
