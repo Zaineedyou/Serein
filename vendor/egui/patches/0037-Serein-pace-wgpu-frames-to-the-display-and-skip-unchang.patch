@@ -255,7 +255,15 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
          let window = viewport_from_window
              .get(&window_id)
              .and_then(|id| viewports.get(id))
-@@ -1104,6 +1268,32 @@ impl WgpuWinitRunning<'_> {
+@@ -1039,6 +1203,7 @@ impl WgpuWinitRunning<'_> {
+             shared,
+             pending_deltas,
+             kept_paint,
++            ..
+         } = self;
+ 
+         let Some(kept_paint) = kept_paint.as_ref() else {
+@@ -1104,6 +1269,32 @@ impl WgpuWinitRunning<'_> {
          true
      }
  
@@ -288,7 +296,7 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
      fn on_window_event(
          &mut self,
          window_id: WindowId,
-@@ -1113,12 +1303,33 @@ impl WgpuWinitRunning<'_> {
+@@ -1113,12 +1304,33 @@ impl WgpuWinitRunning<'_> {
              integration,
              shared,
              app,

@@ -1203,6 +1203,7 @@ impl WgpuWinitRunning<'_> {
             shared,
             pending_deltas,
             kept_paint,
+            ..
         } = self;
 
         let Some(kept_paint) = kept_paint.as_ref() else {
