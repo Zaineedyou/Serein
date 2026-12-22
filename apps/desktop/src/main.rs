@@ -627,7 +627,11 @@ fn main() -> eframe::Result {
 		"renderer: {} ({})",
 		if use_wgpu { "wgpu" } else { "OpenGL" },
 		if use_wgpu {
-			if phone_mode { "Vulkan, the phone's GPU" } else { "wgpu" }
+			if phone_mode {
+				"Vulkan, the phone's GPU"
+			} else {
+				"wgpu"
+			}
 		} else {
 			"OpenGL fallback"
 		}
