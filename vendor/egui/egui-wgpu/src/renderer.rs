@@ -413,7 +413,7 @@ impl Renderer {
                     entry_point: Some("vs_main"),
                     module: &module,
                     buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 5 * 4,
+                        array_stride: core::mem::size_of::<Vertex>() as wgpu::BufferAddress,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         // 0: vec2 position
                         // 1: vec2 texture coordinates

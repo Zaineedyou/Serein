@@ -79,6 +79,41 @@ use model::Delivery;
 use std::{sync::Arc, time::Duration};
 use zeroize::Zeroizing;
 
+fn poll_ready<F: std::future::Future>(future: F) -> F::Output {
+	let mut future = std::pin::pin!(future);
+	let waker = std::task::Waker::noop();
+	let mut cx = std::task::Context::from_waker(waker);
+	loop {
+		match future.as_mut().poll(&mut cx) {
+			std::task::Poll::Ready(output) => return output,
+			std::task::Poll::Pending => std::thread::yield_now(),
+		}
+	}
+}
+
+/// Whether a real GPU is reachable through Vulkan, as Altair's phone build checks:
+/// Bellatrix gives OpenGL only the CPU rasterizer (llvmpipe), while the phone's GPU
+/// (Turnip) is available through Vulkan.
+fn vulkan_gpu_present() -> bool {
+	let mut config = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+	config.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN;
+	let setup = eframe::egui_wgpu::WgpuSetup::CreateNew(config);
+	poll_ready(async move {
+		let instance = setup.new_instance().await;
+		let adapters = instance
+			.enumerate_adapters(eframe::wgpu::Backends::VULKAN)
+			.await;
+		adapters.iter().any(|adapter| {
+			matches!(
+				adapter.get_info().device_type,
+				eframe::wgpu::DeviceType::IntegratedGpu
+					| eframe::wgpu::DeviceType::DiscreteGpu
+					| eframe::wgpu::DeviceType::VirtualGpu
+			)
+		})
+	})
+}
+
 /// Run explicit offline checks before native startup, or launch the configured desktop client.
 fn main() -> eframe::Result {
 	let camera_gateway_check = std::env::args().any(|arg| arg == "--demo-check-camera-gateway");
@@ -575,6 +610,28 @@ fn main() -> eframe::Result {
 	let icon =
 		include_bytes!("../../../packaging/linux/hicolor/256x256/apps/serein.png").as_slice();
 	let phone_mode = ui::phone::phone_screen();
+	// Phone mode draws with wgpu on the phone's Vulkan GPU, like Altair: when no
+	// real Vulkan GPU is reachable (or SEREIN_RENDERER=glow), fall back to OpenGL.
+	let forced = std::env::var("SEREIN_RENDERER").ok();
+	let use_wgpu = match forced.as_deref() {
+		Some("glow") => false,
+		Some("wgpu") => true,
+		_ => !phone_mode || vulkan_gpu_present(),
+	};
+	let renderer = if use_wgpu {
+		eframe::Renderer::Wgpu
+	} else {
+		eframe::Renderer::Glow
+	};
+	eprintln!(
+		"renderer: {} ({})",
+		if use_wgpu { "wgpu" } else { "OpenGL" },
+		if use_wgpu {
+			if phone_mode { "Vulkan, the phone's GPU" } else { "wgpu" }
+		} else {
+			"OpenGL fallback"
+		}
+	);
 	let options = eframe::NativeOptions {
 		viewport: {
 			let min_size = if phone_mode {
@@ -621,7 +678,7 @@ fn main() -> eframe::Result {
 				builder
 			}
 		},
-		renderer: eframe::Renderer::Wgpu,
+		renderer,
 		wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
 			wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(gpu::setup(
 				gpu_preference,
@@ -677,6 +734,29 @@ fn main() -> eframe::Result {
 	// NVIDIA's exit handlers crash or deadlock if the process exits during that teardown.
 	if !discord_voice::wait_for_media_threads(std::time::Duration::from_secs(5)) {
 		eprintln!("Screen or camera capture was still closing when Serein exited.");
+	}
+	// A window that never opened is worse than a slower one: if the Vulkan path
+	// failed (no usable swapchain on this phone's driver), start again with OpenGL.
+	#[cfg(unix)]
+	if use_wgpu && result.is_err() {
+		eprintln!("wgpu/Vulkan didn't start; starting again with OpenGL");
+		use std::os::unix::process::CommandExt as _;
+		let wrapper = std::path::Path::new("/root/.local/bin/serein");
+		let executable = if wrapper.is_file() {
+			Ok(wrapper.to_path_buf())
+		} else {
+			std::env::current_exe()
+		};
+		match executable {
+			Ok(exe) => {
+				let error = std::process::Command::new(exe)
+					.env("SEREIN_RENDERER", "glow")
+					.args(std::env::args_os().skip(1))
+					.exec();
+				eprintln!("could not start again with OpenGL: {error}");
+			}
+			Err(error) => eprintln!("could not find Serein executable: {error}"),
+		}
 	}
 	result
 }

@@ -931,16 +931,6 @@ impl Streams {
 			platform::audio::OutputConfigPreference::Voice,
 		)?;
 		let stream_config = output_config.config();
-		#[cfg(target_os = "linux")]
-		let stream_config = {
-			let mut config = stream_config;
-			if host.id() == cpal::HostId::PulseAudio {
-				// Server-default playback buffers add seconds of latency and
-				// desync the echo-cancellation reference from what is heard.
-				config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate / 50);
-			}
-			config
-		};
 		let (output_write, output_read) = rtrb::RingBuffer::new(QUEUE);
 		let (reference_write, reference_read) = rtrb::RingBuffer::new(QUEUE);
 		let render = Playback::new(output_config.sample_rate(), output_read, reference_write);
