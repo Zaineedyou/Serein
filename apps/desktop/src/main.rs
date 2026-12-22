@@ -6412,7 +6412,7 @@ impl Desktop {
 				.as_ref()
 				.filter(|_| !self.state.demo)
 				.map(|user| user.id)
-				.or_else(|| self.session_account);
+				.or(self.session_account);
 			let (ready, gateway) = stopped.unwrap_or_default();
 			self.last_stop = Some(SessionStop {
 				reason: failure.label(),
