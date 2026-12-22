@@ -89,10 +89,8 @@ impl Browser {
 		image_fallback: bool,
 	) -> Option<Sticker> {
 		let colors = design::palette(ui);
-		let fake_nitro = crate::interface_tweaks::on(
-			ui.ctx(),
-			extensions::InterfaceTweak::FakeNitro,
-		);
+		let fake_nitro =
+			crate::interface_tweaks::on(ui.ctx(), extensions::InterfaceTweak::FakeNitro);
 		let image_or_fake = image_fallback || fake_nitro;
 		let sections = sections(state, current);
 		let query = self.query.trim().to_lowercase();

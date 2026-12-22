@@ -5995,7 +5995,9 @@ impl Desktop {
 							Ok(()) => "Saved login removed",
 							// Nothing could have been saved without a credential store.
 							Err(platform::CredentialError::NoStore) => "",
-							Err(_) => "Could not remove the saved login from the OS credential store.",
+							Err(_) => {
+								"Could not remove the saved login from the OS credential store."
+							}
 						};
 					} else if let Err(error) = result
 						&& error != platform::CredentialError::NoStore
