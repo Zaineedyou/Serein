@@ -89,6 +89,11 @@ impl Browser {
 		image_fallback: bool,
 	) -> Option<Sticker> {
 		let colors = design::palette(ui);
+		let fake_nitro = crate::interface_tweaks::on(
+			ui.ctx(),
+			extensions::InterfaceTweak::FakeNitro,
+		);
+		let image_or_fake = image_fallback || fake_nitro;
 		let sections = sections(state, current);
 		let query = self.query.trim().to_lowercase();
 		let mut chosen = None;
@@ -209,12 +214,15 @@ impl Browser {
 									ui.horizontal(|ui| {
 										for sticker in row {
 											ui.push_id(sticker.id, |ui| {
+												let can_send = state
+													.selected
+													.is_some_and(|channel| state.can_send(channel));
+												let shareable = sticker.valid()
+													&& matches!(sticker.format_type, 1..=4)
+													&& can_send
+													&& (fake_nitro || sticker.available);
 												let enabled = state.can_send_sticker(sticker)
-													|| (image_fallback
-														&& sticker.valid() && sticker.available
-														&& state.selected.is_some_and(|channel| {
-															state.can_send(channel)
-														}));
+													|| (image_or_fake && shareable);
 												let response = ui
 													.add_enabled_ui(enabled, |ui| {
 														avatars.sticker_image(
