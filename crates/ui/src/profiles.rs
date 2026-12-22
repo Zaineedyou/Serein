@@ -1419,12 +1419,10 @@ pub fn presence_label(status: &str) -> String {
 }
 pub(crate) fn presence_color(status: &str) -> Color32 {
 	match status {
-		"online" => Color32::from_rgb(35, 165, 89),
-		"idle" => Color32::from_rgb(240, 178, 50),
-		"dnd" => Color32::from_rgb(242, 63, 67),
-		// A clearly visible violet instead of neutral grey, so an offline/invisible
-		// indicator still reads as a deliberate state at a glance.
-		_ => Color32::from_rgb(166, 112, 255),
+		"online" => Color32::from_rgb(0x45, 0xa3, 0x66),
+		"idle" => Color32::from_rgb(0xff, 0xc0, 0x4e),
+		"dnd" => Color32::from_rgb(0xda, 0x3e, 0x44),
+		_ => Color32::from_rgb(0x80, 0x84, 0x8e),
 	}
 }
 /// Dot radius, ring width and centre. Banner avatars use a ~19 px dot tucked onto the avatar's
@@ -1529,17 +1527,6 @@ impl Platform {
 			Self::Vr => "platform-vr",
 		}
 	}
-
-	/// A distinct readable colour per device class, so active devices stand out
-	/// beside a member's name instead of blending into the muted metadata tone.
-	fn color(self, colors: design::Palette) -> Color32 {
-		match self {
-			Self::Desktop => colors.link,
-			Self::Mobile => colors.positive,
-			Self::Web => colors.warning,
-			Self::Vr => Color32::from_rgb(167, 139, 250),
-		}
-	}
 }
 
 /// The platforms a user is active from under `status`, in display order. Only
@@ -1560,18 +1547,18 @@ pub(crate) fn platforms(
 	]
 }
 
-/// Small coloured device icons with tooltips, for member lists, the DM list and
-/// message authors. No-op when the user has no active platform.
+/// Small device icons tinted with the member's current status colour, for member lists,
+/// the DM list and message authors. No-op when the user has no active platform.
 pub(crate) fn platform_badges(
 	ui: &mut egui::Ui,
 	status: Option<&str>,
 	clients: model::ClientPlatforms,
 ) {
-	let colors = design::palette(ui);
+	let color = presence_color(status.unwrap_or("offline"));
 	for platform in platforms(status, clients).into_iter().flatten() {
 		let (rect, response) =
 			ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-		icons::paint(ui.painter(), platform.icon(), rect, platform.color(colors));
+		icons::paint(ui.painter(), platform.icon(), rect, color);
 		response.on_hover_text(crate::i18n::translate(platform.label_key()));
 	}
 }
