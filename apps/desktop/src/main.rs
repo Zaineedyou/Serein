@@ -6928,7 +6928,7 @@ impl eframe::App for Desktop {
 			ctx.request_repaint();
 		}
 	}
-	fn on_exit(&mut self) {
+	fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
 		diagnostics::record(
 			diagnostics::Category::App,
 			diagnostics::Level::Info,
