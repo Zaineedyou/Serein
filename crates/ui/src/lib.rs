@@ -662,6 +662,8 @@ pub struct MessagingUi {
 	pub voice_focus_participants: bool,
 	/// How far the call stage's hover chrome (and tile name badges) has faded out: 0 shown.
 	voice_chrome_hidden: f32,
+	/// Tapped call chrome stays shown until this time: slot, channel and `InputState::time`.
+	voice_chrome_tap: Option<(u8, Id, f64)>,
 	/// Session-only visibility of the selected guild voice channel's chat.
 	pub voice_chat_open: bool,
 	pub(crate) stage_ui: voice::StageUiState,

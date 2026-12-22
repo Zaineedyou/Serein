@@ -1363,11 +1363,11 @@ impl MessagingUi {
 		let (rect, _) = ui.allocate_exact_size(stage.size(), egui::Sense::hover());
 		let notices = self.stage_notices(state, channel, connected);
 		let bottom = CONTROL_HEIGHT + 2.0 * STAGE_MARGIN;
-		// In the call, the bar fades in on hover and an enlarged video fills the stage.
-		let reveal = if connected {
-			chrome_reveal(ui, rect, "voice-stage-chrome")
+		// In the call, the bar fades in on hover or a tap and an enlarged video fills the stage.
+		let (reveal, consume_tap) = if connected {
+			self.reveal_call_chrome(ui, rect, "voice-stage-chrome", 0, channel)
 		} else {
-			1.0
+			(1.0, false)
 		};
 		let full = connected && self.voice_focus.is_some() && !self.voice_focus_participants;
 		let body = if full {
@@ -1442,6 +1442,9 @@ impl MessagingUi {
 			egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
 		));
 		if connected {
+			if consume_tap {
+				bar_ui.disable();
+			}
 			bar_ui.set_opacity(reveal);
 			self.call_controls(&mut bar_ui, state, channel, commands);
 		} else {
@@ -5517,6 +5520,50 @@ impl MessagingUi {
 		1.0 - self.voice_chrome_hidden
 	}
 
+	/// Call chrome stays shown after a tap for a short hold, like Discord's phone call view.
+	/// Taps on the left room separator (the navigation resize strip) belong to the separator.
+	fn reveal_call_chrome(
+		&mut self,
+		ui: &egui::Ui,
+		stage: egui::Rect,
+		id: &str,
+		slot: u8,
+		channel: Id,
+	) -> (f32, bool) {
+		const TAP_HOLD_SECS: f64 = 4.0;
+		let now = ui.input(|input| input.time);
+		let tapped = call_chrome_tapped(ui, stage);
+		let open = egui::Popup::is_any_open(ui.ctx());
+		let was_active = matches!(
+			self.voice_chrome_tap,
+			Some((tap_slot, tap_channel, until))
+				if tap_slot == slot && tap_channel == channel && now < until
+		);
+		if tapped {
+			self.voice_chrome_tap = Some((slot, channel, now + TAP_HOLD_SECS));
+		}
+		let active = match self.voice_chrome_tap {
+			Some((tap_slot, tap_channel, until))
+				if tap_slot == slot && tap_channel == channel =>
+			{
+				if now < until {
+					ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(
+						(until - now).max(0.0),
+					));
+					true
+				} else {
+					self.voice_chrome_tap = None;
+					false
+				}
+			}
+			_ => false,
+		};
+		// On a touch screen a tap that wakes hidden chrome reveals it; it must not also
+		// press the invisible control underneath.
+		let consume_tap = tapped && !was_active && !open && crate::phone::touch_mode(ui);
+		(chrome_reveal(ui, stage, id, active, tapped), consume_tap)
+	}
+
 	/// The DM call this conversation shows as a stage, if any.
 	pub(super) fn dm_call_stage(&self, state: &State) -> Option<Id> {
 		state
@@ -5572,7 +5619,8 @@ impl MessagingUi {
 					// The children below do not grow this Ui; claim the whole panel so its
 					// background follows a resize and egui keeps the dragged size.
 					ui.expand_to_include_rect(rect);
-					let reveal = chrome_reveal(ui, rect, "dm-call-chrome");
+					let (reveal, consume_tap) =
+						self.reveal_call_chrome(ui, rect, "dm-call-chrome", 1, channel);
 					let top = rect.top() + if header.is_some() { 48.0 } else { 0.0 };
 					let notices = self.stage_notices(state, channel, true);
 					let error = state.voice.active.as_ref().and_then(|c| c.error);
@@ -5645,6 +5693,9 @@ impl MessagingUi {
 						);
 						// The stage is dark in every theme, so its header reads as dark.
 						header_ui.visuals_mut().dark_mode = true;
+						if consume_tap {
+							header_ui.disable();
+						}
 						header_ui.set_opacity(reveal);
 						self.channel_header_row(
 							&mut header_ui,
@@ -5664,6 +5715,9 @@ impl MessagingUi {
 							.max_rect(bar)
 							.layout(egui::Layout::left_to_right(egui::Align::Center)),
 					);
+					if consume_tap {
+						bar_ui.disable();
+					}
 					bar_ui.set_opacity(reveal);
 					self.call_controls(&mut bar_ui, state, channel, commands);
 				});
@@ -6420,11 +6474,39 @@ fn name_badge(
 	}
 }
 
-/// Call chrome fades in while the pointer is over the stage or one of its menus is open.
-fn chrome_reveal(ui: &egui::Ui, stage: egui::Rect, id: &str) -> f32 {
-	let shown = ui.rect_contains_pointer(stage) || egui::Popup::is_any_open(ui.ctx());
-	ui.ctx()
-		.animate_bool_with_time(egui::Id::unique(id), shown, 0.15)
+/// Whether the primary pointer was pressed on the call stage away from the left room separator.
+fn call_chrome_tapped(ui: &egui::Ui, stage: egui::Rect) -> bool {
+	let Some(pos) = ui.input(|input| {
+		if input.pointer.any_pressed() {
+			input.pointer.interact_pos()
+		} else {
+			None
+		}
+	}) else {
+		return false;
+	};
+	let separator = ui.style().interaction.resize_grab_radius_side + 6.0;
+	stage.contains(pos) && pos.x >= stage.left() + separator
+}
+
+/// Call chrome fades in while the pointer is over the stage, one of its menus is open, or a
+/// tap is holding it visible. A fresh tap reveals it without waiting for the fade.
+fn chrome_reveal(
+	ui: &egui::Ui,
+	stage: egui::Rect,
+	id: &str,
+	tap_active: bool,
+	tapped: bool,
+) -> f32 {
+	let hovered = !crate::phone::touch_mode(ui) && ui.rect_contains_pointer(stage);
+	let shown = hovered || egui::Popup::is_any_open(ui.ctx()) || tap_active;
+	// A tap wakes the chrome at once; snap the stored fade to shown so the hold
+	// does not leave a half-faded animation underneath it.
+	let fade = if tapped { 0.0 } else { 0.15 };
+	let animated = ui
+		.ctx()
+		.animate_bool_with_time(egui::Id::unique(id), shown, fade);
+	if tap_active || tapped { 1.0 } else { animated }
 }
 
 /// A dark gradient behind the header (`top`) or the call bar over an enlarged video.
@@ -9290,5 +9372,114 @@ mod tests {
 			"the lock must fill the speaker slot: {lock:?} vs {:?}",
 			speaker.1
 		);
+	}
+
+	#[test]
+	fn phone_tap_reveals_call_chrome_and_holds_without_hover() {
+		fn frame(
+			ctx: &egui::Context,
+			view: &mut MessagingUi,
+			stage: egui::Rect,
+			time: f64,
+			mut events: Vec<egui::Event>,
+		) -> (f32, bool) {
+			// Keep the touch path active the way Bellatrix's phone wrapper does.
+			events.push(egui::Event::Touch {
+				device_id: egui::TouchDeviceId(0),
+				id: egui::TouchId(0),
+				phase: egui::TouchPhase::Move,
+				pos: egui::pos2(300.0, 300.0),
+				force: None,
+			});
+			let mut result = (0.0, false);
+			ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(stage),
+					time: Some(time),
+					events,
+					..Default::default()
+				},
+				|ui| {
+					result = view.reveal_call_chrome(ui, stage, "test-call-chrome", 0, Id(22));
+				},
+			)
+			.drop_without_applying_deltas();
+			result
+		}
+		fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+			egui::Event::PointerButton {
+				pos,
+				button: egui::PointerButton::Primary,
+				pressed,
+				modifiers: egui::Modifiers::NONE,
+			}
+		}
+		let stage = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 600.0));
+		let pos = egui::pos2(180.0, 300.0);
+		let ctx = egui::Context::default();
+		let mut view = MessagingUi::default();
+		let (reveal, consume) = frame(&ctx, &mut view, stage, 0.0, vec![]);
+		assert_eq!(reveal, 0.0, "phone chrome starts hidden without hover");
+		assert!(!consume);
+		let (reveal, consume) = frame(
+			&ctx,
+			&mut view,
+			stage,
+			0.1,
+			vec![egui::Event::PointerMoved(pos), button(pos, true)],
+		);
+		assert_eq!(reveal, 1.0, "a tap reveals the call chrome immediately");
+		assert!(consume, "the wake tap must not press hidden controls");
+		assert!(view.voice_chrome_tap.is_some());
+		let (reveal, consume) = frame(&ctx, &mut view, stage, 0.2, vec![button(pos, false)]);
+		assert_eq!(reveal, 1.0, "chrome stays up after the finger lifts");
+		assert!(!consume);
+		let (reveal, _) = frame(&ctx, &mut view, stage, 3.0, vec![]);
+		assert_eq!(reveal, 1.0, "chrome holds without hover");
+		let (reveal, _) = frame(&ctx, &mut view, stage, 4.3, vec![]);
+		assert!(
+			reveal < 1.0,
+			"chrome should start fading after the hold: {reveal}"
+		);
+		assert!(view.voice_chrome_tap.is_none());
+
+		// Tapping while the chrome is shown reaches the controls instead of waking it.
+		let ctx = egui::Context::default();
+		let mut view = MessagingUi::default();
+		let _ = frame(
+			&ctx,
+			&mut view,
+			stage,
+			0.0,
+			vec![egui::Event::PointerMoved(pos), button(pos, true)],
+		);
+		let _ = frame(&ctx, &mut view, stage, 0.1, vec![button(pos, false)]);
+		let (reveal, consume) = frame(
+			&ctx,
+			&mut view,
+			stage,
+			0.2,
+			vec![egui::Event::PointerMoved(pos), button(pos, true)],
+		);
+		assert_eq!(reveal, 1.0);
+		assert!(!consume, "a tap on shown chrome is not swallowed");
+
+		// A tap on the left room separator does not wake the call chrome.
+		let ctx = egui::Context::default();
+		let mut view = MessagingUi::default();
+		let separator_tap = egui::pos2(stage.left() + 4.0, 300.0);
+		let (reveal, consume) = frame(
+			&ctx,
+			&mut view,
+			stage,
+			0.0,
+			vec![
+				egui::Event::PointerMoved(separator_tap),
+				button(separator_tap, true),
+			],
+		);
+		assert_eq!(reveal, 0.0, "left separator taps belong to the separator");
+		assert!(!consume);
+		assert!(view.voice_chrome_tap.is_none());
 	}
 }
