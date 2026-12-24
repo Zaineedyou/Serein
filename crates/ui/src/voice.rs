@@ -9551,13 +9551,19 @@ mod tests {
 			0.1,
 			vec![egui::Event::PointerMoved(pos), button(pos, true)],
 		);
-		assert!(commands.is_empty(), "the wake tap must not press a hidden control");
+		assert!(
+			commands.is_empty(),
+			"the wake tap must not press a hidden control"
+		);
 		assert!(matches!(
 			view.voice_chrome_tap,
 			Some((0, Id(22), until)) if until > 0.1
 		));
 		assert!(frame(&mut view, 0.2, vec![button(pos, false)]).is_empty());
 		assert!(frame(&mut view, 3.0, vec![]).is_empty());
-		assert!(view.voice_chrome_tap.is_some(), "stage chrome holds without hover");
+		assert!(
+			view.voice_chrome_tap.is_some(),
+			"stage chrome holds without hover"
+		);
 	}
 }

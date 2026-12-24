@@ -12685,7 +12685,14 @@ mod tests {
 		let (mut state, ctx, mut view, mut avatars) = touch_fixture(160, true);
 		let mut frame_number = 0;
 		for _ in 0..10 {
-			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
 		}
 		let press = egui::pos2(180.0, 520.0);
 		touch_frame(
@@ -12736,11 +12743,22 @@ mod tests {
 		let mut previous = released;
 		let mut deltas = Vec::new();
 		for _ in 0..12 {
-			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
 			deltas.push(view.scroll_offset - previous);
 			previous = view.scroll_offset;
 		}
-		let negative: Vec<f32> = deltas.iter().copied().filter(|delta| *delta < -0.01).collect();
+		let negative: Vec<f32> = deltas
+			.iter()
+			.copied()
+			.filter(|delta| *delta < -0.01)
+			.collect();
 		assert!(
 			negative.len() >= 6,
 			"release with PointerGone stopped instead of coasting: {deltas:?}"
@@ -12761,7 +12779,14 @@ mod tests {
 		let (mut state, ctx, mut view, mut avatars) = touch_fixture(160, true);
 		let mut frame_number = 0;
 		for _ in 0..10 {
-			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
 		}
 		let press = egui::pos2(180.0, 520.0);
 		touch_frame(
@@ -12809,7 +12834,14 @@ mod tests {
 		let mut previous = released;
 		let mut moved_frames = 0;
 		for _ in 0..10 {
-			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![],
+			);
 			if view.scroll_offset < previous - 0.01 {
 				moved_frames += 1;
 			}
