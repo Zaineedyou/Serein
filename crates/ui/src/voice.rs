@@ -9523,7 +9523,7 @@ mod tests {
 		};
 		let ctx = egui::Context::default();
 		let mut view = MessagingUi::default();
-		let mut frame = |time: f64, mut events: Vec<egui::Event>| {
+		let mut frame = |view: &mut MessagingUi, time: f64, mut events: Vec<egui::Event>| {
 			events.push(egui::Event::Touch {
 				device_id: egui::TouchDeviceId(0),
 				id: egui::TouchId(0),
@@ -9544,9 +9544,10 @@ mod tests {
 			.drop_without_applying_deltas();
 			commands
 		};
-		assert!(frame(0.0, vec![]).is_empty());
+		assert!(frame(&mut view, 0.0, vec![]).is_empty());
 		assert!(view.voice_chrome_tap.is_none());
 		let commands = frame(
+			&mut view,
 			0.1,
 			vec![egui::Event::PointerMoved(pos), button(pos, true)],
 		);
@@ -9555,8 +9556,8 @@ mod tests {
 			view.voice_chrome_tap,
 			Some((0, Id(22), until)) if until > 0.1
 		));
-		assert!(frame(0.2, vec![button(pos, false)]).is_empty());
-		assert!(frame(3.0, vec![]).is_empty());
+		assert!(frame(&mut view, 0.2, vec![button(pos, false)]).is_empty());
+		assert!(frame(&mut view, 3.0, vec![]).is_empty());
 		assert!(view.voice_chrome_tap.is_some(), "stage chrome holds without hover");
 	}
 }
