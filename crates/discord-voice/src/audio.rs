@@ -931,6 +931,8 @@ impl Streams {
 			platform::audio::OutputConfigPreference::Voice,
 		)?;
 		let stream_config = output_config.config();
+		#[cfg(target_os = "linux")]
+		let stream_config = playback_stream_config(host.id(), stream_config);
 		let (output_write, output_read) = rtrb::RingBuffer::new(QUEUE);
 		let (reference_write, reference_read) = rtrb::RingBuffer::new(QUEUE);
 		let render = Playback::new(output_config.sample_rate(), output_read, reference_write);
@@ -1056,6 +1058,22 @@ fn selection_for_host(host: cpal::HostId, selection: &str) -> bool {
 	selection
 		.split_once(':')
 		.is_none_or(|(saved, _)| saved.eq_ignore_ascii_case(host.name()))
+}
+
+/// PulseAudio's server-default playback buffer is seconds long: the first device callback
+/// queues it at once, so live speech sits behind long stretches of silence (seconds of
+/// delay and periodic dropouts). Bound the callback to two 40 ms periods (80 ms), matching
+/// the desktop player's bounded PulseAudio playback. Other hosts keep their native format.
+#[cfg(target_os = "linux")]
+fn playback_stream_config(host: cpal::HostId, config: cpal::StreamConfig) -> cpal::StreamConfig {
+	if host == cpal::HostId::PulseAudio {
+		cpal::StreamConfig {
+			buffer_size: cpal::BufferSize::Fixed((config.sample_rate / 25).max(1)),
+			..config
+		}
+	} else {
+		config
+	}
 }
 
 fn choose(host: &cpal::Host, id: Option<&str>, input: bool) -> Result<cpal::Device, &'static str> {
@@ -1595,6 +1613,21 @@ mod tests {
 		));
 		assert!(!selection_for_host(HostId::PulseAudio, "alsa:hw:0,0"));
 		assert!(!selection_for_host(HostId::Alsa, "pulseaudio:bluez_input"));
+	}
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn pulseaudio_playback_is_bounded_instead_of_server_default() {
+		let config = cpal::StreamConfig {
+			channels: 2,
+			sample_rate: 48_000,
+			buffer_size: cpal::BufferSize::Default,
+		};
+		let bounded = playback_stream_config(cpal::HostId::PulseAudio, config);
+		assert_eq!(bounded.buffer_size, cpal::BufferSize::Fixed(1_920));
+		assert_eq!(bounded.sample_rate, 48_000);
+		assert_eq!(bounded.channels, 2);
+		let unchanged = playback_stream_config(cpal::HostId::Alsa, config);
+		assert_eq!(unchanged.buffer_size, cpal::BufferSize::Default);
 	}
 	#[test]
 	fn deepfilternet_caps_strength_and_resets_history() {
