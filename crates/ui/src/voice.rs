@@ -1488,6 +1488,11 @@ impl MessagingUi {
 				.rect_filled(stage, 0, design::stage_fill_color(ui));
 			let (rect, _) = ui.allocate_exact_size(stage.size(), egui::Sense::hover());
 			let bottom = CONTROL_HEIGHT + 2.0 * STAGE_MARGIN;
+			let (reveal, consume_tap) = if has_call {
+				self.reveal_call_chrome(ui, rect, "stage-channel-chrome", 0, channel)
+			} else {
+				(1.0, false)
+			};
 			let body = egui::Rect::from_min_max(
 				rect.left_top() + egui::vec2(STAGE_MARGIN, STAGE_MARGIN),
 				egui::pos2(rect.right() - STAGE_MARGIN, rect.bottom() - bottom),
@@ -1514,6 +1519,10 @@ impl MessagingUi {
 				let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(
 					egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
 				));
+				if consume_tap {
+					bar_ui.disable();
+				}
+				bar_ui.set_opacity(reveal);
 				if listen_only {
 					self.stage_audience_controls(&mut bar_ui, state, channel, commands);
 				} else {
@@ -1548,6 +1557,11 @@ impl MessagingUi {
 		ui.painter()
 			.rect_filled(stage, 0, design::stage_fill_color(ui));
 		let (rect, _) = ui.allocate_exact_size(stage.size(), egui::Sense::hover());
+		let (reveal, consume_tap) = if has_call {
+			self.reveal_call_chrome(ui, rect, "stage-channel-chrome", 0, channel)
+		} else {
+			(1.0, false)
+		};
 		let notices = self.stage_notices(state, channel, has_call);
 		let bottom = CONTROL_HEIGHT + 2.0 * STAGE_MARGIN;
 		let body = egui::Rect::from_min_max(
@@ -1899,7 +1913,9 @@ impl MessagingUi {
 								.max_rect(grid_rect)
 								.layout(egui::Layout::top_down(egui::Align::Min)),
 						);
+						self.voice_chrome_hidden = 1.0 - reveal;
 						self.participant_tiles(&mut speaker_ui, state, channel, &speakers, false);
+						self.voice_chrome_hidden = 0.0;
 						if compact_tiles {
 							ui.add_space(8.0);
 						}
@@ -2130,6 +2146,10 @@ impl MessagingUi {
 			egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
 		));
 		if has_call {
+			if consume_tap {
+				bar_ui.disable();
+			}
+			bar_ui.set_opacity(reveal);
 			if listen_only {
 				self.stage_audience_controls(&mut bar_ui, state, channel, commands);
 			} else {
@@ -9480,5 +9500,63 @@ mod tests {
 		assert_eq!(reveal, 0.0, "left separator taps belong to the separator");
 		assert!(!consume);
 		assert!(view.voice_chrome_tap.is_none());
+	}
+
+	#[test]
+	fn stage_call_tap_wakes_chrome_without_pressing_hidden_controls() {
+		let mut state = test_support::call_demo_state();
+		let channel = state
+			.channels
+			.iter_mut()
+			.find(|channel| channel.id == Id(22))
+			.unwrap();
+		channel.kind = 13;
+		channel.guild = Some(Id(10));
+		channel.parent_id = Some(Id(24));
+		let stage = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 600.0));
+		let pos = egui::pos2(180.0, 300.0);
+		let button = |pos, pressed| egui::Event::PointerButton {
+			pos,
+			button: egui::PointerButton::Primary,
+			pressed,
+			modifiers: egui::Modifiers::NONE,
+		};
+		let ctx = egui::Context::default();
+		let mut view = MessagingUi::default();
+		let mut frame = |time: f64, mut events: Vec<egui::Event>| {
+			events.push(egui::Event::Touch {
+				device_id: egui::TouchDeviceId(0),
+				id: egui::TouchId(0),
+				phase: egui::TouchPhase::Move,
+				pos: egui::pos2(180.0, 300.0),
+				force: None,
+			});
+			let mut commands = Vec::new();
+			ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(stage),
+					time: Some(time),
+					events,
+					..Default::default()
+				},
+				|ui| view.voice_channel(ui, &mut state, Id(22), &mut commands),
+			)
+			.drop_without_applying_deltas();
+			commands
+		};
+		assert!(frame(0.0, vec![]).is_empty());
+		assert!(view.voice_chrome_tap.is_none());
+		let commands = frame(
+			0.1,
+			vec![egui::Event::PointerMoved(pos), button(pos, true)],
+		);
+		assert!(commands.is_empty(), "the wake tap must not press a hidden control");
+		assert!(matches!(
+			view.voice_chrome_tap,
+			Some((0, Id(22), until)) if until > 0.1
+		));
+		assert!(frame(0.2, vec![button(pos, false)]).is_empty());
+		assert!(frame(3.0, vec![]).is_empty());
+		assert!(view.voice_chrome_tap.is_some(), "stage chrome holds without hover");
 	}
 }
