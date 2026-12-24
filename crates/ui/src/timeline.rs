@@ -12681,6 +12681,153 @@ mod tests {
 	}
 
 	#[test]
+	fn touch_release_with_pointer_gone_still_coasts() {
+		let (mut state, ctx, mut view, mut avatars) = touch_fixture(160, true);
+		let mut frame_number = 0;
+		for _ in 0..10 {
+			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+		}
+		let press = egui::pos2(180.0, 520.0);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerMoved(press),
+				egui::Event::PointerButton {
+					pos: press,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+			],
+		);
+		let mut position = press;
+		for _ in 0..6 {
+			position.y += 24.0;
+			touch_frame(
+				&ctx,
+				&mut view,
+				&mut state,
+				&mut avatars,
+				&mut frame_number,
+				vec![egui::Event::PointerMoved(position)],
+			);
+		}
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerButton {
+					pos: position,
+					button: egui::PointerButton::Primary,
+					pressed: false,
+					modifiers: egui::Modifiers::NONE,
+				},
+				egui::Event::PointerGone,
+			],
+		);
+		let released = view.scroll_offset;
+		let mut previous = released;
+		let mut deltas = Vec::new();
+		for _ in 0..12 {
+			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			deltas.push(view.scroll_offset - previous);
+			previous = view.scroll_offset;
+		}
+		let negative: Vec<f32> = deltas.iter().copied().filter(|delta| *delta < -0.01).collect();
+		assert!(
+			negative.len() >= 6,
+			"release with PointerGone stopped instead of coasting: {deltas:?}"
+		);
+		assert!(
+			*negative.last().unwrap() > negative[0],
+			"coast did not decelerate: {deltas:?}"
+		);
+		assert!(
+			view.scroll_offset < released - 20.0,
+			"coast made no net progress after release: {released} -> {}",
+			view.scroll_offset
+		);
+	}
+
+	#[test]
+	fn short_touch_fling_coasts_after_release() {
+		let (mut state, ctx, mut view, mut avatars) = touch_fixture(160, true);
+		let mut frame_number = 0;
+		for _ in 0..10 {
+			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+		}
+		let press = egui::pos2(180.0, 520.0);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerMoved(press),
+				egui::Event::PointerButton {
+					pos: press,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+			],
+		);
+		let position = egui::pos2(180.0, 460.0);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![egui::Event::PointerMoved(position)],
+		);
+		touch_frame(
+			&ctx,
+			&mut view,
+			&mut state,
+			&mut avatars,
+			&mut frame_number,
+			vec![
+				egui::Event::PointerButton {
+					pos: position,
+					button: egui::PointerButton::Primary,
+					pressed: false,
+					modifiers: egui::Modifiers::NONE,
+				},
+				egui::Event::PointerGone,
+			],
+		);
+		let released = view.scroll_offset;
+		let mut previous = released;
+		let mut moved_frames = 0;
+		for _ in 0..10 {
+			touch_frame(&ctx, &mut view, &mut state, &mut avatars, &mut frame_number, vec![]);
+			if view.scroll_offset < previous - 0.01 {
+				moved_frames += 1;
+			}
+			previous = view.scroll_offset;
+		}
+		assert!(
+			moved_frames >= 5,
+			"short fling stopped on release: {released} -> {} (moved {moved_frames} frames)",
+			view.scroll_offset
+		);
+		assert!(
+			view.scroll_offset < released - 10.0,
+			"short fling made no net coasting progress: {released} -> {}",
+			view.scroll_offset
+		);
+	}
+
+	#[test]
 	fn touch_drag_away_from_the_live_edge_does_not_snap_back() {
 		let (mut state, ctx, mut view, mut avatars) = touch_fixture(120, true);
 		let mut frame_number = 0;

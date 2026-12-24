@@ -1207,6 +1207,7 @@ impl PointerState {
         }
 
         let mut clear_history_after_velocity_calculation = false;
+        let mut release_pos = None;
         for event in &new.events {
             match event {
                 Event::PointerMoved(pos) => {
@@ -1241,6 +1242,10 @@ impl PointerState {
                         // Start of a drag: we want to track the velocity for during the drag
                         // and ignore any incoming movement
                         self.pos_history.clear();
+                        // Keep the press position even if this same frame also moves the
+                        // pointer; a short fling can otherwise collapse to one sample and
+                        // report zero velocity on release.
+                        self.pos_history.add(time, pos);
                     }
 
                     if pressed {
@@ -1257,6 +1262,7 @@ impl PointerState {
                         });
                     } else {
                         // Released
+                        release_pos = Some(pos);
                         let clicked = self.could_any_button_be_click();
 
                         let click = if clicked {
@@ -1305,7 +1311,7 @@ impl PointerState {
             Vec2::ZERO
         };
 
-        if let Some(pos) = self.latest_pos {
+        if let Some(pos) = self.latest_pos.or(release_pos) {
             self.pos_history.add(time, pos);
         } else {
             // we do not clear the `pos_history` here, because it is exactly when a finger has
@@ -1313,9 +1319,11 @@ impl PointerState {
             // the user tried to throw.
         }
 
+        // A release followed by `PointerGone` in the same frame still carries a useful
+        // position, sampled just above through `release_pos`.
         self.pos_history.flush(time);
 
-        self.velocity = if self.pos_history.len() >= 3 && self.pos_history.duration() > 0.01 {
+        self.velocity = if self.pos_history.len() >= 2 && self.pos_history.duration() > 0.001 {
             self.pos_history.velocity().unwrap_or_default()
         } else {
             Vec2::default()

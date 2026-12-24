@@ -990,11 +990,21 @@ impl ScrollArea {
             .is_some_and(|response| response.dragged())
         {
             let pointer_delta = ui.input(|input| input.pointer.delta());
+            // Record the finger's velocity on every drag frame. On release the pointer
+            // history can be empty or too short (a quick, coalesced fling, or a release
+            // followed by PointerGone), so a zero release velocity must not erase the
+            // throw that was just measured from the moved content.
+            let drag_velocity = if dt > 0.0 {
+                -pointer_delta / dt
+            } else {
+                -ui.input(|input| input.pointer.velocity())
+            };
             for d in 0..2 {
                 if direction_enabled[d] {
                     let physics = &axis_physics[d];
                     // Offset has an inverted coordinate system compared to the pointer:
                     state.offset[d] = physics.drag(state.offset[d], -pointer_delta[d]);
+                    state.vel[d] = drag_velocity[d];
                     rubber_banding[d] = physics.is_rubber_banding(state.offset[d]);
                     state.scroll_stuck_to_end[d] = false;
                     state.offset_target[d] = None;
@@ -1006,9 +1016,12 @@ impl ScrollArea {
                 .as_ref()
                 .is_some_and(|response| response.drag_stopped())
             {
-                // Offset has an inverted coordinate system compared to the pointer:
-                state.vel =
-                    -(direction_enabled.to_vec2() * ui.input(|input| input.pointer.velocity()));
+                let pointer_velocity = ui.input(|input| input.pointer.velocity());
+                if pointer_velocity != Vec2::ZERO {
+                    // Offset has an inverted coordinate system compared to the pointer:
+                    state.vel = -(direction_enabled.to_vec2() * pointer_velocity);
+                }
+                // Otherwise keep the last drag frame's measured velocity.
             }
 
             // While the fingers are still on the trackpad,

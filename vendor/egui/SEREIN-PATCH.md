@@ -56,6 +56,7 @@ with #8885, so those three patches were dropped when moving to this revision.
 | 0035 | Serein | `egui` | Explicit `ScrollArea` offsets clear stale kinetic velocity and physics; `vertical_scroll_offset_preserving_momentum` sets a corrected offset while keeping a touch fling coasting across layout changes. |
 | 0036 | Serein | `egui-wgpu` | The vertex buffer stride uses `size_of::<Vertex>()` instead of a hard-coded five words. |
 | 0037 | Serein | `eframe` | Full wgpu frames are paced to the display and unchanged consecutive frames are skipped; paint-only video and logic-only passes run immediately. |
+| 0038 | Serein | `egui` | A touch fling keeps its measured velocity when the release arrives with `PointerGone` or coalesced moves, and two-sample flings count, so chat scrolling coasts after the finger lifts. |
 
 ## Serein patch: RTL shaping metadata
 
@@ -252,6 +253,13 @@ paint-only video and logic-only passes run immediately. A full pass whose
 shapes, textures and viewport look match the last presented frame is skipped
 until a non-input window event invalidates it or it is one second old, so idle
 repaints do not tessellate and redraw identical pixels.
+
+Patch 0038 records the press position and the release position (even when
+`PointerGone` clears the latest pointer in the same frame), accepts two-sample
+flings over 1 ms, and keeps the last drag frame's measured velocity when release
+velocity is zero. Bellatrix delivers a fast finger as coalesced moves and often
+follows the release with `PointerGone`, which previously made egui measure zero
+velocity and stop chat scrolling dead on release.
 
 ## Serein patch: Wayland image paste and clipboard fixes
 

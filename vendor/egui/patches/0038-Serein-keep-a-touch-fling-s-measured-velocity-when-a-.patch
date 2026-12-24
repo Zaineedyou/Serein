@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Serein contributors <serein@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:10:00 +0700
+Subject: [PATCH] Serein: keep a touch fling's measured velocity when a finger is released
+
+Bellatrix sends a fast finger as coalesced pointer moves and can follow the
+release with PointerGone in the same frame. egui then measured zero release
+velocity and stopped the scroll dead, and its pointer history needed three
+samples over at least 10 ms. Record the press position in the history, keep the
+release position when PointerGone clears the latest pointer, accept a two-sample
+fling, and preserve the last drag frame's velocity when release velocity is
+zero.
+
+---
+diff --git a/crates/egui/src/containers/scroll_area.rs b/crates/egui/src/containers/scroll_area.rs
+index cd25e8b4..ac534b59 100644
+--- a/crates/egui/src/containers/scroll_area.rs
++++ b/crates/egui/src/containers/scroll_area.rs
+@@ -990,11 +990,21 @@ impl ScrollArea {
+             .is_some_and(|response| response.dragged())
+         {
+             let pointer_delta = ui.input(|input| input.pointer.delta());
++            // Record the finger's velocity on every drag frame. On release the pointer
++            // history can be empty or too short (a quick, coalesced fling, or a release
++            // followed by PointerGone), so a zero release velocity must not erase the
++            // throw that was just measured from the moved content.
++            let drag_velocity = if dt > 0.0 {
++                -pointer_delta / dt
++            } else {
++                -ui.input(|input| input.pointer.velocity())
++            };
+             for d in 0..2 {
+                 if direction_enabled[d] {
+                     let physics = &axis_physics[d];
+                     // Offset has an inverted coordinate system compared to the pointer:
+                     state.offset[d] = physics.drag(state.offset[d], -pointer_delta[d]);
++                    state.vel[d] = drag_velocity[d];
+                     rubber_banding[d] = physics.is_rubber_banding(state.offset[d]);
+                     state.scroll_stuck_to_end[d] = false;
+                     state.offset_target[d] = None;
+@@ -1006,9 +1016,12 @@ impl ScrollArea {
+                 .as_ref()
+                 .is_some_and(|response| response.drag_stopped())
+             {
+-                // Offset has an inverted coordinate system compared to the pointer:
+-                state.vel =
+-                    -(direction_enabled.to_vec2() * ui.input(|input| input.pointer.velocity()));
++                let pointer_velocity = ui.input(|input| input.pointer.velocity());
++                if pointer_velocity != Vec2::ZERO {
++                    // Offset has an inverted coordinate system compared to the pointer:
++                    state.vel = -(direction_enabled.to_vec2() * pointer_velocity);
++                }
++                // Otherwise keep the last drag frame's measured velocity.
+             }
+ 
+             // While the fingers are still on the trackpad,
+diff --git a/crates/egui/src/input_state/mod.rs b/crates/egui/src/input_state/mod.rs
+index 9995645d..16b75abf 100644
+--- a/crates/egui/src/input_state/mod.rs
++++ b/crates/egui/src/input_state/mod.rs
+@@ -1207,6 +1207,7 @@ impl PointerState {
+         }
+ 
+         let mut clear_history_after_velocity_calculation = false;
++        let mut release_pos = None;
+         for event in &new.events {
+             match event {
+                 Event::PointerMoved(pos) => {
+@@ -1241,6 +1242,10 @@ impl PointerState {
+                         // Start of a drag: we want to track the velocity for during the drag
+                         // and ignore any incoming movement
+                         self.pos_history.clear();
++                        // Keep the press position even if this same frame also moves the
++                        // pointer; a short fling can otherwise collapse to one sample and
++                        // report zero velocity on release.
++                        self.pos_history.add(time, pos);
+                     }
+ 
+                     if pressed {
+@@ -1257,6 +1262,7 @@ impl PointerState {
+                         });
+                     } else {
+                         // Released
++                        release_pos = Some(pos);
+                         let clicked = self.could_any_button_be_click();
+ 
+                         let click = if clicked {
+@@ -1305,7 +1311,7 @@ impl PointerState {
+             Vec2::ZERO
+         };
+ 
+-        if let Some(pos) = self.latest_pos {
++        if let Some(pos) = self.latest_pos.or(release_pos) {
+             self.pos_history.add(time, pos);
+         } else {
+             // we do not clear the `pos_history` here, because it is exactly when a finger has
+@@ -1313,9 +1319,11 @@ impl PointerState {
+             // the user tried to throw.
+         }
+ 
++        // A release followed by `PointerGone` in the same frame still carries a useful
++        // position, sampled just above through `release_pos`.
+         self.pos_history.flush(time);
+ 
+-        self.velocity = if self.pos_history.len() >= 3 && self.pos_history.duration() > 0.01 {
++        self.velocity = if self.pos_history.len() >= 2 && self.pos_history.duration() > 0.001 {
+             self.pos_history.velocity().unwrap_or_default()
+         } else {
+             Vec2::default()
