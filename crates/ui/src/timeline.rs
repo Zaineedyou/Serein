@@ -12805,7 +12805,8 @@ mod tests {
 				},
 			],
 		);
-		let position = egui::pos2(180.0, 460.0);
+		// Pull down, away from the live edge, like the longer fling test.
+		let position = egui::pos2(180.0, 580.0);
 		touch_frame(
 			&ctx,
 			&mut view,
