@@ -690,9 +690,15 @@ fn main() -> eframe::Result {
 				transparency_available,
 			)),
 			// Keep cursor-driven redraws synchronized even where AutoVsync selects FifoRelaxed.
+			// On phones Altair's two-frame latency leaves the driver room to absorb a slow
+			// frame; desktops keep the low-latency single-frame queue.
 			surface: eframe::egui_wgpu::SurfaceConfig {
 				present_mode: eframe::wgpu::PresentMode::Fifo,
-				..eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY
+				..if phone_mode {
+					eframe::egui_wgpu::SurfaceConfig::HIGH_THROUGHPUT
+				} else {
+					eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY
+				}
 			},
 			..Default::default()
 		},

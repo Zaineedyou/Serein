@@ -55,7 +55,7 @@ with #8885, so those three patches were dropped when moving to this revision.
 | 0034 | Serein | `egui` | The Bellatrix phone wrapper's environment counts as a touch screen, and a released touch pointer is dropped one frame after release so hover animations do not stick at the last tap. |
 | 0035 | Serein | `egui` | Explicit `ScrollArea` offsets clear stale kinetic velocity and physics; `vertical_scroll_offset_preserving_momentum` sets a corrected offset while keeping a touch fling coasting across layout changes. |
 | 0036 | Serein | `egui-wgpu` | The vertex buffer stride uses `size_of::<Vertex>()` instead of a hard-coded five words. |
-| 0037 | Serein | `eframe` | Full wgpu frames are paced to the display and unchanged consecutive frames are skipped; paint-only video and logic-only passes run immediately. |
+| 0037 | Serein | `eframe` | Unchanged consecutive full wgpu frames are skipped instead of redrawing identical pixels; frame pacing stays with the compositor and FIFO presents. |
 | 0038 | Serein | `egui` | A touch fling keeps its measured velocity when the release arrives with `PointerGone` or coalesced moves, and two-sample flings count, so chat scrolling coasts after the finger lifts. |
 
 ## Serein patch: RTL shaping metadata
@@ -235,7 +235,7 @@ before configuring, so a bogus or simply oversized report degrades to a
 clamped frame instead of a crash; the next correct resize reconfigures at
 the real size. Legitimate sizes within the adapter limit are unchanged.
 
-## Serein patch: phone touch scrolling and wgpu frame pacing
+## Serein patch: phone touch scrolling and wgpu frame skipping
 
 Patch 0034 recognises Serein/Altair phone-wrapper environment variables in the
 vendored egui input state as a touch screen. Because Bellatrix turns a finger
@@ -247,12 +247,13 @@ and bounce state of a coasting touch fling; normal explicit offsets still stop
 velocity and physics on that axis.
 
 Patch 0036 makes the wgpu vertex buffer layout use the actual `Vertex` size.
-Patch 0037 ports Altair's glow frame pacing to the wgpu integration: full passes
-wait for the monitor refresh interval based on recent frame work, while
-paint-only video and logic-only passes run immediately. A full pass whose
-shapes, textures and viewport look match the last presented frame is skipped
-until a non-input window event invalidates it or it is one second old, so idle
-repaints do not tessellate and redraw identical pixels.
+Patch 0037 skips a full wgpu pass whose shapes, textures and viewport look match
+the last presented frame, until a non-input window event invalidates it or it is
+one second old, so idle repaints do not tessellate and redraw identical pixels.
+Paint-only video and logic-only passes are unaffected. Unlike the glow backend,
+wgpu frames are not paced again in the event loop: the Wayland frame callback
+from `pre_present_notify` and the FIFO present already pace them, and the extra
+timer delayed input repaints and could miss a refresh, causing micro stutter.
 
 Patch 0038 records the press position and the release position (even when
 `PointerGone` clears the latest pointer in the same frame), accepts two-sample

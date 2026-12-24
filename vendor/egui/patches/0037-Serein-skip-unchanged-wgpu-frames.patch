@@ -1,43 +1,23 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Serein contributors <serein@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 12:00:00 +0700
-Subject: [PATCH] Serein: pace wgpu frames to the display and skip unchanged frames
+Date: Thu, 24 Dec 2026 10:00:00 +0700
+Subject: [PATCH] Serein: skip unchanged wgpu frames
 
-Port Altair's glow frame pacing and on-screen deduplication to the wgpu
-integration. Only full passes are paced to the monitor refresh rate; paint-only
-video frames and logic-only passes run immediately. A full pass whose shapes,
-textures and look match the last presented frame is not tessellated, drawn or
-presented again unless a window event invalidates it or its pixels age out.
+A full pass whose shapes, textures and viewport look match the last presented
+frame is not tessellated, drawn or presented again unless a window event
+invalidates it or its pixels age out. Paint-only video and logic-only passes
+are unaffected. wgpu frames are left to the compositor's Wayland frame
+callbacks and FIFO presents: pacing them again in the event loop delayed input
+repaints and could miss a refresh, which showed up as micro stutter.
 
 ---
 diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/native/wgpu_integration.rs
 --- a/crates/eframe/src/native/wgpu_integration.rs
 +++ b/crates/eframe/src/native/wgpu_integration.rs
-@@ -37,6 +37,85 @@ use crate::{
+@@ -37,6 +37,64 @@
  
  use super::{epi_integration, event_loop_context, winit_integration, winit_integration::WinitApp};
  
-+/// Serein: the refresh rate (Hz) frames are paced to; 0, the default, uses
-+/// the window's monitor's. A test aid: a test window on a 60 Hz screen can
-+/// stand in for one on a faster screen.
-+pub static DISPLAY_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-+
-+/// Serein: frames are paced to the display. The pointer's every move (500 or
-+/// 1000 a second) would otherwise run the UI, where the display only shows a
-+/// new frame every few ms. And a drawn frame made as soon as the last one was
-+/// presented waits for the display inside the driver, which some do by
-+/// spinning a core for most of the frame: so a drawn frame's successor starts
-+/// only its usual work, plus a margin, before the display wants it.
-+#[derive(Clone, Copy)]
-+struct Pace {
-+    /// When the next frame may start.
-+    next: Instant,
-+
-+    /// The recent longest work of a drawn frame, waits for the display not
-+    /// counted; it shrinks a little with every frame.
-+    work: std::time::Duration,
-+}
-+
 +/// Serein: the last frame a viewport presented. A new frame that would look
 +/// exactly the same (same shapes, no texture changes, same window) is not
 +/// tessellated, drawn or presented again.
@@ -99,67 +79,42 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
  // ----------------------------------------------------------------------------
  // Types:
  
-@@ -72,6 +151,15 @@ struct WgpuWinitRunning<'app> {
+@@ -72,6 +130,9 @@
  
      /// The root viewport's last painted pass, while [`App::keep_paint`] asks for it.
      kept_paint: Option<KeptPaint>,
 +
 +    /// Serein: the last frame each viewport presented, to skip identical frames.
 +    on_screen: HashMap<ViewportId, OnScreen>,
-+
-+    /// Serein: when each viewport's next frame may start.
-+    pace: HashMap<ViewportId, Pace>,
-+
-+    /// Serein: how often the display under the viewport shows a new frame.
-+    display: Option<(Instant, std::time::Duration)>,
  }
  
  /// What [`App::paint_only`] presents again.
-@@ -451,6 +539,9 @@ impl<'app> WgpuWinitApp<'app> {
+@@ -451,6 +512,7 @@
              shared,
              pending_deltas: Default::default(),
              kept_paint: None,
 +            on_screen: Default::default(),
-+            pace: Default::default(),
-+            display: None,
          }))
      }
  }
-@@ -691,6 +782,23 @@ impl WgpuWinitRunning<'_> {
+@@ -691,7 +753,6 @@
          } else {
              mode
          };
-+        let full_pass = mode == PassMode::Full;
-+
-+        // Altair-style pacing: pace full frames to the display. Paint-only video
-+        // frames and logic-only passes go now.
-+        let started = Instant::now();
-+        let frame_interval = if full_pass {
-+            let interval = self.frame_interval(viewport_id);
-+            if let Some(pace) = self.pace.get(&viewport_id)
-+                && started < pace.next
-+                && self.on_screen.contains_key(&viewport_id)
-+            {
-+                return Ok(EventResult::RepaintAt(window_id, pace.next));
-+            }
-+            Some(interval)
-+        } else {
-+            None
-+        };
- 
+-
          profiling::finish_frame!();
  
-@@ -700,6 +808,9 @@ impl WgpuWinitRunning<'_> {
+         let Self {
+@@ -700,6 +761,8 @@
              shared,
              pending_deltas,
              kept_paint,
 +            on_screen,
-+            pace,
 +            ..
          } = self;
  
          let mut frame_timer = crate::stopwatch::Stopwatch::new();
-@@ -867,6 +978,7 @@ impl WgpuWinitRunning<'_> {
+@@ -867,6 +930,7 @@
              viewport_output,
          } = full_output;
  
@@ -167,7 +122,7 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
          pending_deltas.append(textures_delta);
  
          remove_viewports_not_in(viewports, painter, viewport_from_window, &viewport_output);
-@@ -906,12 +1018,44 @@ impl WgpuWinitRunning<'_> {
+@@ -906,12 +970,44 @@
  
          egui_winit.handle_platform_output_with_event_loop(window, event_loop, platform_output);
  
@@ -217,7 +172,7 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
              let clipped_primitives = egui_ctx.tessellate(shapes, pixels_per_point);
  
              // A texture freed by this pass is freed right after it is painted, so its
-@@ -932,7 +1076,7 @@ impl WgpuWinitRunning<'_> {
+@@ -932,7 +1028,7 @@
              let vsync_secs = painter.paint_and_update_textures(
                  viewport_id,
                  pixels_per_point,
@@ -226,36 +181,15 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
                  &clipped_primitives,
                  pending_deltas,
                  screenshot_commands,
-@@ -1002,8 +1146,28 @@ impl WgpuWinitRunning<'_> {
+@@ -1002,6 +1098,7 @@
          // Prune dead viewports:
          viewports.retain(|id, _| active_viewports_ids.contains(id));
          viewport_from_window.retain(|_, id| active_viewports_ids.contains(id));
 +        on_screen.retain(|id, _| active_viewports_ids.contains(id));
-+        pace.retain(|id, _| active_viewports_ids.contains(id));
          painter.gc_viewports(&active_viewports_ids);
  
-+        // Serein: when the next frame may start (see [`Pace`]).
-+        if let Some(interval) = frame_interval {
-+            let pace = pace.entry(viewport_id).or_insert(Pace {
-+                next: started,
-+                work: std::time::Duration::ZERO,
-+            });
-+            if unchanged {
-+                pace.next = started + interval;
-+            } else {
-+                let work = std::time::Duration::from_secs_f32(
-+                    (frame_timer.total_time_sec() - vsync_secs).max(0.0),
-+                );
-+                pace.work = work.max(pace.work * 15 / 16);
-+                let lead = pace.work * 5 / 4 + std::time::Duration::from_micros(1500);
-+                pace.next = Instant::now() + interval.saturating_sub(lead);
-+            }
-+        }
-+
          let window = viewport_from_window
-             .get(&window_id)
-             .and_then(|id| viewports.get(id))
-@@ -1039,6 +1203,7 @@ impl WgpuWinitRunning<'_> {
+@@ -1039,6 +1136,7 @@
              shared,
              pending_deltas,
              kept_paint,
@@ -263,40 +197,7 @@ diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/na
          } = self;
  
          let Some(kept_paint) = kept_paint.as_ref() else {
-@@ -1104,6 +1269,32 @@ impl WgpuWinitRunning<'_> {
-         true
-     }
- 
-+    /// Serein: how often the display under the viewport shows a new frame
-+    /// (looked up again every few seconds: the window may have moved).
-+    fn frame_interval(&mut self, viewport_id: ViewportId) -> std::time::Duration {
-+        let now = Instant::now();
-+        if let Some((at, interval)) = self.display
-+            && now.duration_since(at) < std::time::Duration::from_secs(3)
-+        {
-+            return interval;
-+        }
-+        let hz = match DISPLAY_HZ.load(std::sync::atomic::Ordering::Relaxed) {
-+            0 => self
-+                .shared
-+                .borrow()
-+                .viewports
-+                .get(&viewport_id)
-+                .and_then(|v| v.window.as_ref())
-+                .and_then(|w| w.current_monitor())
-+                .and_then(|m| m.refresh_rate_millihertz())
-+                .map_or(60.0, |mhz| mhz as f64 / 1000.0),
-+            hz => hz as f64,
-+        };
-+        let interval = std::time::Duration::from_secs_f64(1.0 / hz.max(10.0));
-+        self.display = Some((now, interval));
-+        interval
-+    }
-+
-     fn on_window_event(
-         &mut self,
-         window_id: WindowId,
-@@ -1113,12 +1304,33 @@ impl WgpuWinitRunning<'_> {
+@@ -1113,12 +1211,33 @@
              integration,
              shared,
              app,
