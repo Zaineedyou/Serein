@@ -25,6 +25,7 @@ fn channel(id: Id, guild: Option<Id>, kind: u8, name: String) -> Channel {
 		bitrate: None,
 		topic: None,
 		slowmode: 0,
+		nsfw: false,
 		id,
 		guild,
 		parent_id: None,
