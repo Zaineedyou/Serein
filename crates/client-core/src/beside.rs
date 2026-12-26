@@ -150,6 +150,7 @@ mod tests {
 			bitrate: None,
 			topic: None,
 			slowmode: 0,
+			nsfw: false,
 			id: Id(id),
 			guild: Some(Id(1)),
 			parent_id: parent.map(Id),

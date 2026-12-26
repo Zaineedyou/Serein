@@ -168,6 +168,7 @@ mod tests {
 			bitrate: None,
 			topic: None,
 			slowmode: 0,
+			nsfw: false,
 		}
 	}
 	fn message(channel: u64) -> Message {
