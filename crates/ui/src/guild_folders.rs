@@ -574,7 +574,7 @@ impl MessagingUi {
 										}],
 									);
 									ui.separator();
-									self.server_menu.copy_id_item(ui, id);
+									self.server_menu.copy_info_item(ui, state, id);
 								});
 							}
 							ui.add_space(4.0);

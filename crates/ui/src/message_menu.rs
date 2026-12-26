@@ -256,13 +256,13 @@ fn rows(
 	{
 		choice = Some(Choice::Delete);
 	}
-	row(
-		ui,
-		offer.can_clear_history,
-		"timeline-message-actions-clear-edit-history",
-		Icon::Trash,
-		Choice::ClearEditHistory,
-	);
+	if offer.can_clear_history
+		&& Item::key("timeline-message-actions-clear-edit-history")
+			.icon(Icon::Trash)
+			.pick(ui)
+	{
+		choice = Some(Choice::ClearEditHistory);
+	}
 	menu::separator(ui);
 	crate::user_menu::copy_id_item(ui, "timeline-message-actions-copy-message-id", message.id);
 	extension

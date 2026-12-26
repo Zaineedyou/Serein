@@ -1030,9 +1030,9 @@ fn install_cjk(ctx: &Context, shared: &Mutex<Shared>) {
 	install_fallbacks(ctx, shared, true, false);
 }
 
-fn install_fallbacks(ctx: &Context, shared: &Mutex<Shared>, cjk: bool, extras: bool) {
+fn install_fallbacks(ctx: &Context, shared: &Mutex<Shared>, cjk_needed: bool, extras: bool) {
 	let mut shared = shared.lock().expect("font definitions");
-	if cjk {
+	if cjk_needed {
 		let mut data = FontData::from_blob(cjk(), 0);
 		data.index = cjk_index(crate::i18n::current());
 		add_fallback(&mut shared.definitions, "Noto Sans CJK", data);

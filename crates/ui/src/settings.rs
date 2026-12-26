@@ -162,6 +162,7 @@ impl Page {
 			Self::Updates => Icon::Download,
 			Self::Themes => Icon::Image,
 			Self::Extensions => Icon::Puzzle,
+			Self::ProcessViewer => Icon::ChartBar,
 		}
 	}
 	/// Pages that lay themselves out: an editor beside its preview, and the add-on galleries.
