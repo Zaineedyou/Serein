@@ -2627,7 +2627,7 @@ mod tests {
 			(stats.complete, stats.incomplete, stats.repaired),
 			(1, 0, 1)
 		);
-		// Switching codecs discards a partially buffered picture and gates predictions.
+		// Switching codecs discards a partially buffered picture and requests a keyframe.
 		assert!(
 			receivers
 				.push(700, packets.len() as u16, 1800, false, &[98, 1, 0x81, 7])
@@ -2638,7 +2638,7 @@ mod tests {
 			Ok(Some(1))
 		);
 		assert!(receivers.pop().is_none());
-		assert!(!receivers.accept(1, false));
+		assert!(receivers.accept(1, false));
 		assert!(receivers.push(700, 50, 2700, true, &[0x65, 7]).is_some());
 		// AV1 has OBU framing, not Annex B. The final size-less OBU must survive
 		// aggregation/fragmentation and RTX byte-for-byte for DAVE authentication.
@@ -2741,7 +2741,7 @@ mod tests {
 		// A later broken picture exposes a non-repairable stream loss without a sequence gap.
 		assert!(receivers.push(710, 2, 1800, false, &[0x41, 2]).is_none());
 		assert!(receivers.push(710, 3, 2700, true, &[0x41, 3]).is_some());
-		assert!(!receivers.accept(7, false));
+		assert!(receivers.accept(7, false));
 		let detected = start + Duration::from_millis(20);
 		assert_eq!(receivers.take_keyframe_requests(detected), [710]);
 		let (header, body) = pli(99, 710);

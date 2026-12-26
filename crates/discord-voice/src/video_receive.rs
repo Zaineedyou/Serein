@@ -588,15 +588,16 @@ impl Receivers {
 	pub fn take_stats(&mut self) -> ReceiveStats {
 		std::mem::take(&mut self.stats)
 	}
-	/// Whether a decoded access unit may be decoded: keyframes always, predictions only
-	/// while the reference chain is intact.
+	/// Whether a decoded access unit may be decoded. Loss still schedules keyframe
+	/// recovery, but intact predictions keep reaching the decoder: packet-broken frames
+	/// never assemble, and the decoder's own concealment/`broken` skip handles corrupt
+	/// references better than dropping every picture until the next IDR.
 	pub fn accept(&mut self, user: u64, keyframe: bool) -> bool {
 		if keyframe {
 			self.awaiting_keyframe.retain(|u| *u != user);
 			self.refresh.retain(|u| *u != user);
-			return true;
 		}
-		!self.awaiting_keyframe.contains(&user)
+		true
 	}
 	#[allow(dead_code)] // Untimed wrapper for unit tests and the standalone examples.
 	pub fn push(
@@ -2051,7 +2052,7 @@ mod tests {
 	}
 
 	#[test]
-	fn packet_loss_requests_a_keyframe_before_accepting_predictions() {
+	fn packet_loss_requests_a_keyframe_while_predictions_still_decode() {
 		for missing_marker in [false, true] {
 			let mut receivers = Receivers::default();
 			receivers.announce(7, 700).unwrap();
@@ -2073,9 +2074,9 @@ mod tests {
 				);
 			}
 			assert_eq!(receivers.keyframe_requests().collect::<Vec<_>>(), vec![700]);
-			assert!(!receivers.accept(7, false));
+			assert!(receivers.accept(7, false));
 			assert!(receivers.push(700, 4, 3600, true, &[0x41, 3]).is_some());
-			assert!(!receivers.accept(7, false));
+			assert!(receivers.accept(7, false));
 			assert!(receivers.push(700, 5, 4500, true, &[0x65, 4]).is_some());
 			assert!(receivers.accept(7, true));
 			assert!(receivers.keyframe_requests().next().is_none());
@@ -2347,7 +2348,7 @@ mod tests {
 				.pop_at(Instant::now() + Duration::from_millis(121))
 				.is_some()
 		);
-		assert!(!receivers.accept(7, false));
+		assert!(receivers.accept(7, false));
 		assert_eq!(receivers.take_stats().incomplete, 1);
 	}
 	#[test]
@@ -2450,14 +2451,14 @@ mod tests {
 			receivers.announce(u64::from(ssrc), ssrc).unwrap();
 		}
 		assert!(receivers.announce(99, 4242).is_err());
-		// Predictions are gated until the first keyframe, and again after a drop.
+		// Loss schedules keyframe recovery; predictions still reach the decoder.
 		let mut gated = Receivers::default();
 		gated.announce(7, 700).unwrap();
-		assert!(!gated.accept(7, false));
+		assert!(gated.accept(7, false));
 		assert!(gated.accept(7, true));
 		assert!(gated.accept(7, false));
 		gated.require_keyframe(7);
-		assert!(!gated.accept(7, false));
+		assert!(gated.accept(7, false));
 		assert!(is_keyframe(&[0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x65, 2]));
 		assert!(!is_keyframe(&[0, 0, 0, 1, 0x41, 9]));
 	}
@@ -2714,10 +2715,10 @@ mod tests {
 		receivers.absorb(&lost);
 		assert_eq!(
 			receivers.keyframe_requests().collect::<Vec<_>>(),
-			if lost.lock().unwrap().is_empty() && !receivers.accept(1, false) {
-				vec![100]
-			} else {
+			if lost.lock().unwrap().is_empty() {
 				vec![]
+			} else {
+				vec![100]
 			}
 		);
 		let (header, body) = pli(7, 100);
