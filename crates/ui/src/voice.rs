@@ -1809,7 +1809,14 @@ impl MessagingUi {
 							STAGE_MUTED,
 						);
 					} else {
-						self.stage_speakers(ui, state, channel, &speakers, &mut member_index, reveal);
+						self.stage_speakers(
+							ui,
+							state,
+							channel,
+							&speakers,
+							&mut member_index,
+							reveal,
+						);
 					}
 				}
 
