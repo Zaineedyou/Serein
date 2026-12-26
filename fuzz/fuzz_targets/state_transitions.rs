@@ -51,6 +51,7 @@ fn ready() -> Event {
 				bitrate: None,
 				topic: None,
 				slowmode: 0,
+				nsfw: false,
 				tags: None,
 				owner: None,
 			})
