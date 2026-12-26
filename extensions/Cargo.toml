@@ -30,6 +30,8 @@ members = [
 	"plugins/fake-nitro",
 	"plugins/message-logger-edits",
 	"plugins/message-select",
+	"plugins/thinner-dark-text",
+	"plugins/light-text",
 ]
 resolver = "3"
 

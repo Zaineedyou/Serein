@@ -260,6 +260,12 @@ pub enum InterfaceTweak {
 	MessageLoggerEdits,
 	/// Hold Ctrl+Shift and click messages to check them off, then Ctrl+C copies them; Esc clears.
 	MessageSelect,
+	/// Light text on dark surfaces is drawn from raw glyph coverage, without the default
+	/// thickening of its edges; light mode is unchanged.
+	ThinDarkText,
+	/// Regular text uses font weight 300 instead of 400 where the interface font has a lighter
+	/// face; medium and semibold text is unchanged.
+	LightText,
 }
 
 impl InterfaceTweak {
@@ -305,6 +311,8 @@ impl InterfaceTweak {
 		Self::FakeNitro,
 		Self::MessageLoggerEdits,
 		Self::MessageSelect,
+		Self::ThinDarkText,
+		Self::LightText,
 	];
 }
 

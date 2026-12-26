@@ -166,8 +166,11 @@ impl State {
 				c.id
 			}
 		});
-		self.opted_in(guild, channel.id)
-			|| (channel.kind != 4
+		// The Server Guide lists its resource channels instead.
+		let resource = self.onboarding.resources.contains(&channel.id);
+		(!resource && self.opted_in(guild, channel.id))
+			|| (!resource
+				&& channel.kind != 4
 				&& channel
 					.parent_id
 					.is_some_and(|parent| self.opted_in(guild, parent)))
@@ -444,6 +447,7 @@ mod tests {
 		Channel {
 			user_limit: None,
 			bitrate: None,
+			topic: None,
 			slowmode: 0,
 			nsfw: false,
 			id: Id(id),
@@ -484,6 +488,9 @@ mod tests {
 				id: Id(100),
 				name: "Synthetic".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			// 1 and 4 are categories; 5 is an uncategorized channel.
 			channels: vec![
@@ -765,6 +772,9 @@ mod tests {
 	fn removing_a_category_unlists_its_channels_but_not_the_open_one() {
 		let mut state = state(OPT_IN_CHANNELS_ON, vec![(Id(1), OPT_IN_ENABLED)]);
 		assert_eq!(listed(&state), [2, 3]);
+		state.onboarding.resources.insert(Id(2));
+		assert_eq!(listed(&state), [3]);
+		state.onboarding.resources.clear();
 		state.selected = Some(Id(3));
 		write(
 			&mut state,

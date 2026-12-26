@@ -265,6 +265,7 @@ mod tests {
 		let channel = |id, guild, parent_id: Option<u64>, kind| Channel {
 			user_limit: None,
 			bitrate: None,
+			topic: None,
 			slowmode: 0,
 			nsfw: false,
 			id: Id(id),
@@ -302,6 +303,9 @@ mod tests {
 					id: Id(1),
 					name: "One".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				},
 				Guild {
 					banner: None,
@@ -311,6 +315,9 @@ mod tests {
 					id: Id(2),
 					name: "Two".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				},
 			],
 			channels: vec![
@@ -538,6 +545,7 @@ mod tests {
 		let channel = |id, guild, parent_id: Option<u64>, kind| Channel {
 			user_limit: None,
 			bitrate: None,
+			topic: None,
 			slowmode: 0,
 			nsfw: false,
 			id: Id(id),
@@ -595,6 +603,9 @@ mod tests {
 					id: Id(1),
 					name: "One".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				channels: original.clone(),
 				selected: Some(Id(100)),
@@ -647,6 +658,9 @@ mod tests {
 						name: "Synthetic".into(),
 						icon: None,
 						emojis: None,
+						premium_tier: None,
+						premium_subscription_count: None,
+						premium_progress_bar_enabled: None,
 					})
 					.collect(),
 				channels: original.clone(),

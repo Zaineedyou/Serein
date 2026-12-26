@@ -1045,6 +1045,7 @@ mod tests {
 		state.channels.push(model::Channel {
 			user_limit: None,
 			bitrate: None,
+			topic: None,
 			slowmode: 0,
 			nsfw: false,
 			id: Id(38),

@@ -399,6 +399,7 @@ mod tests {
 			channels: vec![model::Channel {
 				user_limit: None,
 				bitrate: None,
+				topic: None,
 				slowmode: 0,
 				nsfw: false,
 				id: Id(10),
@@ -422,6 +423,7 @@ mod tests {
 		ChannelPatch {
 			user_limit: Patch::Absent,
 			bitrate: Patch::Absent,
+			topic: Patch::Absent,
 			slowmode: Patch::Absent,
 			nsfw: model::Patch::Absent,
 			id: Id(10),

@@ -192,6 +192,7 @@ mod tests {
 			channels: vec![model::Channel {
 				user_limit: None,
 				bitrate: None,
+				topic: None,
 				slowmode: 0,
 				nsfw: false,
 				id: model::Id(1),

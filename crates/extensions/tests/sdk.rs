@@ -350,6 +350,8 @@ fn interface_tweaks_are_granted_activation_or_panel_output_and_unique() {
 			sdk::InterfaceTweak::FakeNitro,
 			sdk::InterfaceTweak::MessageLoggerEdits,
 			sdk::InterfaceTweak::MessageSelect,
+			sdk::InterfaceTweak::ThinDarkText,
+			sdk::InterfaceTweak::LightText,
 		]),
 		..Default::default()
 	};
