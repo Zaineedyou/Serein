@@ -12,7 +12,15 @@ on:
       tag:
         type: string
         default: development
+      arm64_deb_only:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      arm64_deb_only:
+        description: Build only the arm64 Ubuntu deb
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,26 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - distribution: ubuntu-26.04
-            image: ubuntu:26.04
-            format: deb
-          - distribution: ubuntu-26.04
-            image: ubuntu:26.04
-            format: deb
-            runner: ubuntu-24.04-arm
-          - distribution: fedora-44
-            image: fedora:44
-            format: rpm
-          - distribution: fedora-45
-            image: fedora:45
-            format: rpm
-          - distribution: opensuse-tumbleweed
-            image: opensuse/tumbleweed:latest
-            format: rpm
-          - distribution: arch
-            image: archlinux:base
-            format: arch
+        include: ${{ fromJSON(inputs.arm64_deb_only && '[{"distribution":"ubuntu-26.04","image":"ubuntu:26.04","format":"deb","runner":"ubuntu-24.04-arm"}]' || '[{"distribution":"ubuntu-26.04","image":"ubuntu:26.04","format":"deb"},{"distribution":"ubuntu-26.04","image":"ubuntu:26.04","format":"deb","runner":"ubuntu-24.04-arm"},{"distribution":"fedora-44","image":"fedora:44","format":"rpm"},{"distribution":"fedora-45","image":"fedora:45","format":"rpm"},{"distribution":"opensuse-tumbleweed","image":"opensuse/tumbleweed:latest","format":"rpm"},{"distribution":"arch","image":"archlinux:base","format":"arch"}]') }}
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     container: ${{ matrix.image }}
     timeout-minutes: 90
@@ -119,6 +108,7 @@ jobs:
           retention-days: 14
 
   appimage:
+    if: ${{ inputs.arm64_deb_only != true }}
     runs-on: ubuntu-latest
     container: ubuntu:24.04
     timeout-minutes: 90
@@ -168,6 +158,7 @@ jobs:
           retention-days: 14
 
   flatpak:
+    if: ${{ inputs.arm64_deb_only != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
