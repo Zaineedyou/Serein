@@ -58,11 +58,13 @@ were renumbered.
 | 0036 | Serein | `egui`, `egui-winit` | Applies Firefox’s default GTK Wayland pixel gain (4×) and coasts on release using egui’s kinetic decay. winit 0.30 drops `axis_source`, so the adapter looks for a start phase or a switch from line to pixel deltas, and requires a stop phase to coast. |
 | 0037 | Serein | `egui-wgpu` | `WgpuSetupCreateNew::fallback` starts over with another setup when the first cannot draw the first window, described below. |
 | 0038 | Serein | `egui` | `Panel::resize_line_stroke` lets a panel paint its draggable separator with caller idle/interactive strokes, instead of the shared `visuals.widgets` hover/drag strokes. |
-| 0039 | Serein | `egui` | The Bellatrix phone wrapper's environment counts as a touch screen, and a released touch pointer is dropped one frame after release so hover animations do not stick at the last tap. |
-| 0040 | Serein | `egui` | Explicit `ScrollArea` offsets clear stale kinetic velocity and physics; `vertical_scroll_offset_preserving_momentum` sets a corrected offset while keeping a touch fling coasting across layout changes. |
-| 0041 | Serein | `egui-wgpu` | The vertex buffer stride uses `size_of::<Vertex>()` instead of a hard-coded five words. |
-| 0042 | Serein | `eframe` | Unchanged consecutive full wgpu frames are skipped instead of redrawing identical pixels; frame pacing stays with the compositor and FIFO presents. |
-| 0043 | Serein | `egui` | A touch fling keeps its measured velocity when the release arrives with `PointerGone` or coalesced moves, and two-sample flings count, so chat scrolling coasts after the finger lifts. |
+| 0039 | Serein | `egui-winit` | A copied image offered beside only `text/html` pastes as the image, described under image paste below. |
+| 0040 | Serein | `eframe`, `egui-wgpu` | Update to wgpu 31 so the Windows OpenGL helper processes window messages during keyboard layout changes. |
+| 0041 | Serein | `egui` | The Bellatrix phone wrapper's environment counts as a touch screen, and a released touch pointer is dropped one frame after release so hover animations do not stick at the last tap. |
+| 0042 | Serein | `egui` | Explicit `ScrollArea` offsets clear stale kinetic velocity and physics; `vertical_scroll_offset_preserving_momentum` sets a corrected offset while keeping a touch fling coasting across layout changes. |
+| 0043 | Serein | `egui-wgpu` | The vertex buffer stride uses `size_of::<Vertex>()` instead of a hard-coded five words. |
+| 0044 | Serein | `eframe` | Unchanged consecutive full wgpu frames are skipped instead of redrawing identical pixels; frame pacing stays with the compositor and FIFO presents. |
+| 0045 | Serein | `egui` | A touch fling keeps its measured velocity when the release arrives with `PointerGone` or coalesced moves, and two-sample flings count, so chat scrolling coasts after the finger lifts. |
 
 ## Serein patch: RTL shaping metadata
 
@@ -264,23 +266,28 @@ cannot fade the line on hover/drag through the visuals without fading its icons 
 collapsed panel's grab handle shows only the interactive stroke, only while hovered or
 dragged. Unset panels keep the stock strokes. Serein
 (`crates/ui/src/design.rs::resize_line_edge`, wired in `lib.rs` and `interface_ui.rs`) paints
-its navigation splitter in the theme accent at reduced alpha once desktop transparency shows
-through, and `palette.border`/`palette.text_strong` when opaque — matching the sidebar/chat
-header rules at idle with visible drag feedback.
+no idle separator on its navigation splitter and shows white at 10% opacity in dark mode or
+black at 10% in light mode at its right edge while hovered or dragged, in every theme.
+
+Patch 0040: Windows enumerates OpenGL even when DirectX 12 wins adapter selection.
+The hidden WGL window can receive synchronous input language messages. Its thread now
+dispatches them while it waits for shutdown ([wgpu #10505](https://github.com/gfx-rs/wgpu/pull/10505)).
+The migration keeps the default texture view dimensions and only waits for screenshot
+readback when the queue returns a submission index.
 
 ## Serein patch: phone touch scrolling and wgpu frame pacing
 
-Patch 0039 recognises Serein/Altair phone-wrapper environment variables in the
+Patch 0041 recognises Serein/Altair phone-wrapper environment variables in the
 vendored egui input state as a touch screen. Because Bellatrix turns a finger
 into a mouse pointer and never delivers `PointerGone`, the released pointer is
 cleared one frame after release while press/release positions remain available
-for the click. Patch 0040 adds `ScrollArea::vertical_scroll_offset_preserving_momentum`
+for the click. Patch 0042 adds `ScrollArea::vertical_scroll_offset_preserving_momentum`
 so timeline anchor reflow can correct the offset without erasing the velocity
 and bounce state of a coasting touch fling; normal explicit offsets still stop
 velocity and physics on that axis.
 
-Patch 0041 makes the wgpu vertex buffer layout use the actual `Vertex` size.
-Patch 0042 skips a full wgpu pass whose shapes, textures and viewport look match
+Patch 0043 makes the wgpu vertex buffer layout use the actual `Vertex` size.
+Patch 0044 skips a full wgpu pass whose shapes, textures and viewport look match
 the last presented frame, until a non-input window event invalidates it or it is
 one second old, so idle repaints do not tessellate and redraw identical pixels.
 Paint-only video and logic-only passes are unaffected. Unlike the glow backend,
@@ -288,7 +295,7 @@ wgpu frames are not paced again in the event loop: the Wayland frame callback
 from `pre_present_notify` and the FIFO present already pace them, and the extra
 timer delayed input repaints and could miss a refresh, causing micro stutter.
 
-Patch 0043 records the press position and the release position (even when
+Patch 0045 records the press position and the release position (even when
 `PointerGone` clears the latest pointer in the same frame), accepts two-sample
 flings over 1 ms, and keeps the last drag frame's measured velocity when release
 velocity is zero. Bellatrix delivers a fast finger as coalesced moves and often
@@ -308,6 +315,11 @@ text beside `image/png`. When the pasted text is one absolute path or `file://` 
 current OS, paste also sends `Event::PasteImage` if the clipboard holds an image, so Serein's
 composer attaches the screenshot instead of the path. Other text never triggers an image read,
 so rich copies that carry a bitmap (spreadsheet cells) still paste as text.
+
+Patch 0039: Firefox offers a copied image as `image/png` beside `text/html`, with no plain text.
+The arboard text fallback accepts any `text/*` type and returned the markup, so on Wayland it is
+skipped when the focused surface is offered `image/png`. Markup without an image still pastes as
+text.
 
 ## Serein patch: coverage ramp per face
 
