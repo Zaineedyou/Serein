@@ -211,6 +211,9 @@ pub struct AppPreferences {
 	pub reduce_motion: model::ReduceMotion,
 	/// Dragged height of a direct call, voice-only and with video; 0 fits it to the window.
 	pub dm_call_heights: [u16; 2],
+	/// Dragged width of the column beside a conversation, for a thread or post and for a voice
+	/// channel's chat; 0 fits it to the window.
+	pub split_chat_widths: [u16; 2],
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
@@ -275,6 +278,7 @@ impl Default for AppPreferences {
 			show_device_indicator: false,
 			reduce_motion: model::ReduceMotion::System,
 			dm_call_heights: [0; 2],
+			split_chat_widths: [0; 2],
 		}
 	}
 }
@@ -551,6 +555,11 @@ impl LocalStore {
 			[],
 			|row| row.get(0),
 		)?;
+		let has_hub: bool = connection.query_row(
+			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='hub_event')",
+			[],
+			|r| r.get(0),
+		)?;
 		let has_forward_origin: bool = connection.query_row(
 			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='forward_origin')",
 			[],
@@ -645,6 +654,9 @@ impl LocalStore {
 			transaction.execute_batch("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0 CHECK(typeof(forwarded)='integer' AND forwarded IN (0,1));")?;
 		}
 		// Nullable, so binaries without it keep reading and writing this schema.
+		if !has_hub {
+			transaction.execute_batch("ALTER TABLE messages ADD COLUMN hub_event TEXT CHECK(hub_event IS NULL OR (typeof(hub_event)='text' AND length(CAST(hub_event AS BLOB))<=2048));")?;
+		}
 		if !has_forward_origin {
 			transaction.execute_batch("ALTER TABLE messages ADD COLUMN forward_origin TEXT CHECK(forward_origin IS NULL OR (typeof(forward_origin)='text' AND length(CAST(forward_origin AS BLOB))<=128));")?;
 		}
@@ -1216,7 +1228,7 @@ impl LocalStore {
 			}
 		}
 		let mut insert = transaction.prepare_cached(
-            "INSERT OR REPLACE INTO messages(account,channel,id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,forward_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)")?;
+            "INSERT OR REPLACE INTO messages(account,channel,id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,forward_origin,hub_event) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)")?;
 		for message in messages {
 			if previous
 				.get(&message.id)
@@ -1337,6 +1349,14 @@ impl LocalStore {
 				reactions,
 				verified_bot,
 				forward_origin,
+				message
+					.extra_content
+					.hub
+					.as_ref()
+					.filter(|h| message.kind == 69 && !message.forwarded && h.valid())
+					.map(serde_json::to_string)
+					.transpose()
+					.map_err(|_| StoreError::Incompatible)?,
 			])?;
 		}
 		drop(insert);
@@ -1370,7 +1390,7 @@ impl LocalStore {
 			let bytes = if (page_count - free_pages) * page_size <= 48 * 1024 * 1024 {
 				0
 			} else {
-				transaction.query_row("SELECT coalesce(sum(length(CAST(content AS BLOB))+length(CAST(name AS BLOB))+length(CAST(original_flags AS BLOB))+length(CAST(components AS BLOB))+length(CAST(sticker_items AS BLOB))+coalesce(length(CAST(application_id AS BLOB)),0)+length(CAST(embeds AS BLOB))+length(CAST(attachments AS BLOB))+length(CAST(mentions AS BLOB))+length(CAST(author_roles AS BLOB))+coalesce(length(CAST(author_nick AS BLOB)),0)+coalesce(length(CAST(interaction AS BLOB)),0)+coalesce(length(CAST(reactions AS BLOB)),0)+coalesce(length(CAST(forward_origin AS BLOB)),0)+256),0) FROM messages",[],|row|row.get(0))?
+				transaction.query_row("SELECT coalesce(sum(length(CAST(content AS BLOB))+length(CAST(name AS BLOB))+length(CAST(original_flags AS BLOB))+length(CAST(components AS BLOB))+length(CAST(sticker_items AS BLOB))+coalesce(length(CAST(application_id AS BLOB)),0)+length(CAST(embeds AS BLOB))+length(CAST(attachments AS BLOB))+length(CAST(mentions AS BLOB))+length(CAST(author_roles AS BLOB))+coalesce(length(CAST(author_nick AS BLOB)),0)+coalesce(length(CAST(interaction AS BLOB)),0)+coalesce(length(CAST(reactions AS BLOB)),0)+coalesce(length(CAST(forward_origin AS BLOB)),0)+coalesce(length(CAST(hub_event AS BLOB)),0)+256),0) FROM messages",[],|row|row.get(0))?
 			};
 			if channels <= 20 && bytes <= 48 * 1024 * 1024 {
 				break;
@@ -1416,7 +1436,7 @@ impl LocalStore {
 		Ok(saved.is_some_and(|saved| saved == first.to_string()))
 	}
 	pub fn load_channel(&self, account: Id, channel: Id) -> Result<Vec<Message>> {
-		let mut query = self.0.prepare_cached("SELECT id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,forward_origin FROM messages WHERE account=?1 AND channel=?2 ORDER BY length(id),id LIMIT 500")?;
+		let mut query = self.0.prepare_cached("SELECT id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,forward_origin,hub_event FROM messages WHERE account=?1 AND channel=?2 ORDER BY length(id),id LIMIT 500")?;
 		let mut rows = query.query(params![account.to_string(), channel.to_string()])?;
 		let mut messages = Vec::new();
 		let mut bytes = 0;
@@ -1446,7 +1466,7 @@ impl LocalStore {
 				rusqlite::types::ValueRef::Integer(1) => true,
 				_ => return Err(StoreError::Incompatible),
 			};
-			let extra_content = row
+			let mut extra_content = row
 				.get_ref(13)?
 				.as_i64()
 				.ok()
@@ -1576,6 +1596,16 @@ impl LocalStore {
 				_ => return Err(StoreError::Incompatible),
 			};
 			let forwarded: bool = row.get(18)?;
+			if !forwarded
+				&& row.get::<_, u8>(14)? == 69
+				&& let rusqlite::types::ValueRef::Text(bytes) = row.get_ref(29)?
+				&& bytes.len() <= 2048
+			{
+				extra_content.hub = serde_json::from_slice::<model::HubEvent>(bytes)
+					.ok()
+					.filter(model::HubEvent::valid)
+					.map(Box::new);
+			}
 			// The source only adds a link, so an unusable one is dropped rather than rejecting
 			// the window, which would also block saving a fresh page over it.
 			let forward_origin = match row.get_ref(28)? {
@@ -2326,6 +2356,41 @@ mod tests {
 	}
 
 	#[test]
+	fn hub_metadata_survives_upgrade_and_corruption_only_drops_the_preview() {
+		let path = std::env::temp_dir().join(format!("serein-hub-{}.sqlite", std::process::id()));
+		let _ = std::fs::remove_file(&path);
+		let store = LocalStore::open(&path).unwrap();
+		store.0.execute_batch("ALTER TABLE messages DROP COLUMN hub_event; INSERT INTO messages(account,channel,id,author,name,content,edited,unsupported,message_kind) VALUES('1','2','100','4','Synthetic','',0,1,69);").unwrap();
+		drop(store);
+		let mut store = LocalStore::open(&path).unwrap();
+		let mut rows = store.load_channel(Id(1), Id(2)).unwrap();
+		assert!(rows[0].extra_content.hub.is_none());
+		rows[0].extra_content.hub = Some(Box::new(model::HubEvent::Winner(
+			Id(4),
+			model::Score::Days(4),
+		)));
+		store.save_channel(Id(1), Id(2), &rows, false).unwrap();
+		drop(store);
+		let store = LocalStore::open(&path).unwrap();
+		assert_eq!(
+			store.load_channel(Id(1), Id(2)).unwrap()[0].extra_content,
+			rows[0].extra_content
+		);
+		store
+			.0
+			.execute("UPDATE messages SET hub_event='{}'", [])
+			.unwrap();
+		assert!(
+			store.load_channel(Id(1), Id(2)).unwrap()[0]
+				.extra_content
+				.hub
+				.is_none()
+		);
+		drop(store);
+		let _ = std::fs::remove_file(path);
+	}
+
+	#[test]
 	fn forwarded_snapshot_survives_cache_reopen_and_upgrade() {
 		let path =
 			std::env::temp_dir().join(format!("serein-forwarded-{}.sqlite", std::process::id()));
@@ -2645,6 +2710,7 @@ mod tests {
 			steady_refresh_rate: true,
 			steady_refresh_prompted: true,
 			dm_call_heights: [260, 540],
+			split_chat_widths: [480, 0],
 			grouped_plugins: vec!["synthetic-words".into()],
 			plugin_bar_left: true,
 			..Default::default()
@@ -2817,6 +2883,7 @@ mod tests {
 				"show_device_indicator",
 				"reduce_motion",
 				"dm_call_heights",
+				"split_chat_widths",
 			] {
 				value.as_object_mut().unwrap().remove(field);
 			}
