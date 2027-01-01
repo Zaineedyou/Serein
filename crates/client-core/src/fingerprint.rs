@@ -541,12 +541,12 @@ mod tests {
 		assert_eq!(client_hints(), hints);
 		let identify = identify_properties();
 		assert!(identify.contains(r#""os":"Android""#), "{identify}");
-		assert!(identify.contains(r#""browser":"Discord Android""#), "{identify}");
 		assert!(
-			identify.contains(&format!(
-				r#""browser_user_agent":{}"#,
-				json(&agent)
-			)),
+			identify.contains(r#""browser":"Discord Android""#),
+			"{identify}"
+		);
+		assert!(
+			identify.contains(&format!(r#""browser_user_agent":{}"#, json(&agent))),
 			"{identify}"
 		);
 		set_device_spoof(previous);
