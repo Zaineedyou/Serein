@@ -51,15 +51,10 @@ pub use locale::{accept_language, discord_locale, system_locale, timezone};
 /// Stable host versions from Discord's platform update manifests on 2026-11-19.
 /// Keep the platform mapping explicit: a macOS host version is not a Linux/Windows one.
 fn desktop_version() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Windows => "1.0.9269",
-		DeviceSpoof::Macos => "0.0.423",
-		DeviceSpoof::Linux => "1.0.170",
-		_ => match std::env::consts::OS {
-			"windows" => "1.0.9269",
-			"macos" => "0.0.423",
-			_ => "1.0.170",
-		},
+	match std::env::consts::OS {
+		"windows" => "1.0.9269",
+		"macos" => "0.0.423",
+		_ => "1.0.170",
 	}
 }
 /// The engine of the recorded desktop 0.0.423 client (2026-11-19), paired with wreq-util's
@@ -68,9 +63,10 @@ const ELECTRON_VERSION: &str = "44.10.2";
 const DESKTOP_CHROMIUM_VERSION: &str = "152.0.7977.169";
 const WEBKIT: bool = !cfg!(windows);
 
-/// Another kind of device to present to Discord (Altair's DeviceSpoof). The `browser`
-/// field is what Discord classifies a session by, so a spoofed kind names its client
-/// there as well as its OS and user agent. Applies from the next gateway connection.
+/// Another kind of device to present to Discord (Altair's DeviceSpoof). Only the Gateway
+/// identify's `os` and `browser` change: REST, login and the transport keep the host desktop
+/// identity, so the session fingerprint issued at sign-in is never rewritten under it.
+/// Applies from the next gateway connection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DeviceSpoof {
@@ -133,92 +129,54 @@ pub fn device_spoof() -> DeviceSpoof {
 	}
 }
 
-/// Discord's spelling of the operating system presented to Discord.
+/// Discord's spelling of the host operating system.
 pub fn os_name() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Android => "Android",
-		DeviceSpoof::Ios => "iOS",
-		DeviceSpoof::Windows => "Windows",
-		DeviceSpoof::Macos => "Mac OS X",
-		DeviceSpoof::Linux => "Linux",
-		DeviceSpoof::Auto => match std::env::consts::OS {
-			"macos" => "Mac OS X",
-			"windows" => "Windows",
-			_ => "Linux",
-		},
+	match std::env::consts::OS {
+		"macos" => "Mac OS X",
+		"windows" => "Windows",
+		_ => "Linux",
+	}
+}
+
+/// The `os` and `browser` values a spoofed Gateway identify presents as Discord's device
+/// platform. REST and transport keep the host desktop identity.
+fn identify_device_spoof(spoof: DeviceSpoof) -> Option<(&'static str, &'static str)> {
+	match spoof {
+		DeviceSpoof::Android => Some(("Android", "Discord Android")),
+		DeviceSpoof::Ios => Some(("iOS", "Discord iOS")),
+		DeviceSpoof::Windows => Some(("Windows", "Discord Client")),
+		DeviceSpoof::Macos => Some(("Mac OS X", "Discord Client")),
+		DeviceSpoof::Linux => Some(("Linux", "Discord Client")),
+		DeviceSpoof::Auto => None,
 	}
 }
 
 /// Platform token used inside the user agent string.
 fn platform_token() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Android => "Linux; Android 14; Pixel 8",
-		DeviceSpoof::Ios => "iPhone; CPU iPhone OS 17_0 like Mac OS X",
-		DeviceSpoof::Windows => "Windows NT 10.0; Win64; x64",
-		DeviceSpoof::Macos => "Macintosh; Intel Mac OS X 10_15_7",
-		DeviceSpoof::Linux => "X11; Linux x86_64",
-		DeviceSpoof::Auto => match std::env::consts::OS {
-			"macos" => "Macintosh; Intel Mac OS X 10_15_7",
-			"windows" => "Windows NT 10.0; Win64; x64",
-			_ => "X11; Linux x86_64",
-		},
-	}
-}
-
-/// The OS version reported with a spoofed device kind.
-fn spoof_os_version() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Android => "14",
-		DeviceSpoof::Ios => "17.0",
-		DeviceSpoof::Windows => "10.0.26100",
-		DeviceSpoof::Macos => "15.0",
-		DeviceSpoof::Linux => "",
-		DeviceSpoof::Auto => "",
-	}
-}
-
-/// The CPU architecture reported with a spoofed device kind, in Electron's spelling.
-fn spoof_arch() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Android | DeviceSpoof::Ios => "arm64",
-		_ => "x64",
+	match std::env::consts::OS {
+		"macos" => "Macintosh; Intel Mac OS X 10_15_7",
+		"windows" => "Windows NT 10.0; Win64; x64",
+		_ => "X11; Linux x86_64",
 	}
 }
 
 /// Application name used in super-properties (unofficial).
 pub fn browser() -> &'static str {
-	match device_spoof() {
-		DeviceSpoof::Android => "Discord Android",
-		DeviceSpoof::Ios => "Discord iOS",
-		_ => "Discord Client",
-	}
+	"Discord Client"
 }
 
-/// Electron version paired with [`browser`], or the mobile app's version.
+/// Electron version paired with [`browser`].
 pub fn browser_version() -> String {
-	match device_spoof() {
-		DeviceSpoof::Android | DeviceSpoof::Ios => "269.0".to_owned(),
-		_ => ELECTRON_VERSION.to_owned(),
-	}
+	ELECTRON_VERSION.to_owned()
 }
 
-/// Transport identity; this does not change the native UI into Electron.
+/// Desktop transport identity; this does not change the native UI into Electron.
 pub fn user_agent() -> String {
-	match device_spoof() {
-		DeviceSpoof::Android => format!(
-			"Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36",
-			platform_token()
-		),
-		DeviceSpoof::Ios => format!(
-			"Mozilla/5.0 ({}) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-			platform_token()
-		),
-		_ => format!(
-			"Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) discord/{} Chrome/{DESKTOP_CHROMIUM_VERSION} Electron/{ELECTRON_VERSION} Safari/537.36",
-			platform_token(),
-			desktop_version()
-		),
-	}
+	format!(
+		"Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) discord/{} Chrome/{DESKTOP_CHROMIUM_VERSION} Electron/{ELECTRON_VERSION} Safari/537.36",
+		platform_token(),
+		desktop_version()
+	)
 }
 
 /// Identity for the actual embedded verification engine, independent of REST.
@@ -243,16 +201,10 @@ pub use transport::{client_builder, discord_request, emulation, websocket};
 
 /// Chromium client hints paired with the desktop transport baseline.
 pub fn client_hints() -> Option<[(&'static str, String); 3]> {
-	let (platform, mobile) = match device_spoof() {
-		DeviceSpoof::Android => ("Android", "?1"),
-		DeviceSpoof::Ios | DeviceSpoof::Macos => return None,
-		DeviceSpoof::Windows => ("Windows", "?0"),
-		DeviceSpoof::Linux => ("Linux", "?0"),
-		DeviceSpoof::Auto => match std::env::consts::OS {
-			"macos" => return None,
-			"windows" => ("Windows", "?0"),
-			_ => ("Linux", "?0"),
-		},
+	let platform = match std::env::consts::OS {
+		"macos" => return None,
+		"windows" => "Windows",
+		_ => "Linux",
 	};
 	Some([
 		(
@@ -260,7 +212,7 @@ pub fn client_hints() -> Option<[(&'static str, String); 3]> {
 			// Electron's brands: no "Google Chrome", unlike the browser profile's own hints.
 			r#""Not?A_Brand";v="24", "Chromium";v="152""#.to_owned(),
 		),
-		("sec-ch-ua-mobile", mobile.to_owned()),
+		("sec-ch-ua-mobile", "?0".to_owned()),
 		("sec-ch-ua-platform", format!("\"{platform}\"")),
 	])
 }
@@ -397,52 +349,39 @@ pub fn heartbeat_session() -> Option<(String, u64)> {
 /// The web client's device and referrer fields are not part of it.
 fn fields() -> Vec<(&'static str, String)> {
 	let os = &*os::OS;
-	let spoof = device_spoof();
-	let spoofed = spoof != DeviceSpoof::Auto;
-	// A Linux spoof is the host's own kind, so its recorded kernel and desktop fields apply.
-	let version = match spoof {
-		DeviceSpoof::Auto | DeviceSpoof::Linux => os.version.clone(),
-		_ => spoof_os_version().to_owned(),
-	};
-	let arch = if spoofed { spoof_arch() } else { os::arch() };
-	let native_linux = matches!(spoof, DeviceSpoof::Auto | DeviceSpoof::Linux);
 	let mut fields: Vec<(&str, String)> = vec![
 		("os", json(os_name())),
 		("browser", json(browser())),
 		("release_channel", json("stable")),
 		("client_version", json(desktop_version())),
-		("os_version", json(&version)),
+		("os_version", json(&os.version)),
 		("os_version_is_release", "true".into()),
 	];
-	if spoof == DeviceSpoof::Auto
-		&& let Some(sdk) = &os.sdk
-	{
+	if let Some(sdk) = &os.sdk {
 		fields.push(("os_sdk_version", json(sdk)));
 	}
 	fields.extend([
-		("os_arch", json(arch)),
-		("app_arch", json(arch)),
+		("os_arch", json(os::arch())),
+		("app_arch", json(os::arch())),
 		("system_locale", json(system_locale())),
 		("has_client_mods", "false".into()),
 		("client_launch_id", json(launch_id())),
 		("browser_user_agent", json(&user_agent())),
 		("browser_version", json(&browser_version())),
 	]);
-	if native_linux {
-		if let Some(linux) = &os.linux {
-			fields.push(("window_manager", json(&linux.window_manager)));
-			if let Some(distro) = &linux.distro {
-				fields.push(("distro", json(distro)));
-			}
-			fields.push(("runtime_environment", json(linux.runtime_environment)));
-			fields.push(("display_server", json(&linux.display_server)));
+	if let Some(linux) = &os.linux {
+		fields.push(("window_manager", json(&linux.window_manager)));
+		if let Some(distro) = &linux.distro {
+			fields.push(("distro", json(distro)));
 		}
-		if let Some(revision) = &os.build_revision {
-			fields.push(("os_build_revision", json(revision)));
-		}
+		fields.push(("runtime_environment", json(linux.runtime_environment)));
+		fields.push(("display_server", json(&linux.display_server)));
+	}
+	if let Some(revision) = &os.build_revision {
+		fields.push(("os_build_revision", json(revision)));
 	}
 	fields.push(("client_build_number", client_build_number().to_string()));
-	if cfg!(target_os = "macos") && !spoofed {
+	if cfg!(target_os = "macos") {
 		fields.push(("native_build_number", MACOS_NATIVE_BUILD_NUMBER.to_string()));
 	}
 	fields.push(("client_event_source", "null".into()));
@@ -478,6 +417,15 @@ pub fn properties() -> String {
 /// 2026-11-19). Both recorded identifies named no heartbeat session, though one existed.
 pub fn identify_properties() -> String {
 	let mut fields = fields();
+	if let Some((os, browser)) = identify_device_spoof(device_spoof()) {
+		for (key, value) in &mut fields {
+			match *key {
+				"os" => *value = json(os),
+				"browser" => *value = json(browser),
+				_ => {}
+			}
+		}
+	}
 	fields.extend([
 		("client_heartbeat_session_id", "null".into()),
 		("client_app_state", app_state()),
@@ -571,6 +519,37 @@ mod tests {
 	#[test]
 	fn properties_are_valid_json_with_escaped_text() {
 		assert_eq!(json("a\"b\\c\u{1}"), r#""a\"b\\c\u0001""#);
+	}
+	/// Device spoof changes only the Gateway identify's platform, never the REST identity.
+	#[test]
+	fn device_spoof_leaves_rest_identity_alone() {
+		let previous = selected_device_spoof();
+		set_device_spoof(DeviceSpoof::Auto);
+		let desktop: Vec<_> = fields()
+			.into_iter()
+			.filter(|field| field.0 != "client_build_number")
+			.collect();
+		let agent = user_agent();
+		let hints = client_hints();
+		set_device_spoof(DeviceSpoof::Android);
+		let spoofed: Vec<_> = fields()
+			.into_iter()
+			.filter(|field| field.0 != "client_build_number")
+			.collect();
+		assert_eq!(spoofed, desktop);
+		assert_eq!(user_agent(), agent);
+		assert_eq!(client_hints(), hints);
+		let identify = identify_properties();
+		assert!(identify.contains(r#""os":"Android""#), "{identify}");
+		assert!(identify.contains(r#""browser":"Discord Android""#), "{identify}");
+		assert!(
+			identify.contains(&format!(
+				r#""browser_user_agent":{}"#,
+				json(&agent)
+			)),
+			"{identify}"
+		);
+		set_device_spoof(previous);
 	}
 	/// The page is remote text: only a newer, plain build number may change the identity.
 	#[test]
